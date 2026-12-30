@@ -93,8 +93,10 @@ export class Agents {
 	private readonly colours = new Map<string, number>();
 	/** Agents take turns on the canvas, in the order they asked. */
 	private canvasTurn: Promise<void> = Promise.resolve();
-	private readonly canvasTaken = new Set<number>();
-	private seenCreatedSeq = 0;
+	/** Keyed by `${architectureId}:${callId}` so switching architectures never drops a new architecture's call id 1. */
+	private readonly canvasTaken = new Set<string>();
+	/** Last processed `created` event sequence per architecture so switching architectures never skips creations. */
+	private readonly seenCreatedSeq = new Map<string, number>();
 	private startedAt = 0;
 	private detected: readonly string[] = [];
 	private choices: readonly AgentChoice[] = [{ id: 'opencode2', label: 'CloudForge Agent' }];
@@ -352,6 +354,16 @@ export class Agents {
 			this.worktree = worktrees.find(w => w.repoId === repoId)?.id;
 			await this.focus();
 			if (this.live && this.live.architectureId !== architecture.architectureId) { await this.setLive(false); }
+			if (this.shown && this.shown.architectureId !== architecture.architectureId) {
+				const prev = this.shown;
+				this.known = EMPTY_ROOM;
+				this.renamed = [];
+				this.drawn = '';
+				for (const key of this.canvasTaken) {
+					if (key.startsWith(`${prev.architectureId}:`)) { this.canvasTaken.delete(key); }
+				}
+				this.draw(prev);
+			}
 			this.shown = architecture;
 			if (!this.live && this.host.canvas) { this.scheduleWatch(); }
 		} catch (error) {
@@ -531,12 +543,15 @@ export class Agents {
 				this.renamed = [...this.renamed, ...next.events.flatMap(e => e.renamed)].slice(-KEPT_RENAMES);
 				this.draw(target);
 				if (this.known.agents.length !== beforeCount) { this.host.changed(); }
+				const lastCreatedSeq = this.seenCreatedSeq.get(target.architectureId) ?? 0;
+				let maxCreatedSeq = lastCreatedSeq;
 				const created = next.events
-					.filter(event => event.kind === 'created' && event.sequence > this.seenCreatedSeq)
+					.filter(event => event.kind === 'created' && event.sequence > lastCreatedSeq)
 					.flatMap(event => {
-						this.seenCreatedSeq = Math.max(this.seenCreatedSeq, event.sequence);
+						maxCreatedSeq = Math.max(maxCreatedSeq, event.sequence);
 						return event.addresses;
 					});
+				if (maxCreatedSeq > lastCreatedSeq) { this.seenCreatedSeq.set(target.architectureId, maxCreatedSeq); }
 				if (created.length > 0) { this.host.onArchitecturesCreated?.([...new Set(created)]); }
 				for (const call of parseCanvasCalls(result.ok && result.value)) { this.onCanvas(target, call); }
 			}
@@ -546,8 +561,13 @@ export class Agents {
 	/** The canvas carries it out while this goes on listening. A call is taken once, however often it is seen. */
 	private onCanvas(architecture: AgentsArchitecture, { id, agent, request }: LiveCanvasCall): void {
 		const { canvas } = this.host;
-		if (!canvas || this.canvasTaken.has(id)) { return; }
-		this.canvasTaken.add(id);
+		const key = `${architecture.architectureId}:${id}`;
+		if (!canvas || this.canvasTaken.has(key)) { return; }
+		this.canvasTaken.add(key);
+		if (this.canvasTaken.size > 200) {
+			const first = this.canvasTaken.values().next().value;
+			if (first !== undefined) { this.canvasTaken.delete(first); }
+		}
 		const isEdit = request.op === 'edit';
 		this.canvasTurn = this.canvasTurn.then(async () => {
 			if (isEdit && this.live !== architecture) {

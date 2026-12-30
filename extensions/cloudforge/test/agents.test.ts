@@ -531,3 +531,58 @@ test('agents: agent picker stays fresh-install-safe, rich selection context incl
 		assert.deepEqual(createdSeen, [['Shop', 'Data']]);
 	} finally { await b.agents.stop(); rmSync(b.root, { recursive: true, force: true }); }
 });
+
+test('agents: switching architectures resets room state and never collides on canvas call id 1', async () => {
+	const b = bench();
+	try {
+		const archA = { workspaceId: 'w', architectureId: 'arch-a', name: 'Arch A' };
+		const archB = { workspaceId: 'w', architectureId: 'arch-b', name: 'Arch B' };
+		let active = archA;
+		const host = (b.agents as unknown as { host: AgentsHost }).host;
+		host.architecture = () => active;
+		const answers: { arch: string; id: number }[] = [];
+		const createdSeen: string[][] = [];
+		host.onArchitecturesCreated = names => { createdSeen.push([...names]); };
+		host.canvas = async () => ({ design: active.name });
+		const origCall = host.call;
+		host.call = async (method, params) => {
+			if (method === 'readLiveAgents') {
+				const archId = String(params.architectureId);
+				if (archId === 'arch-a') {
+					return {
+						ok: true,
+						value: {
+							sequence: 50,
+							agents: [],
+							events: [{ sequence: 50, at: '2026-12-30T10:00:00Z', agent: 'Codex', kind: 'created', text: 'Created A2', addresses: ['A2'] }],
+							canvas: [{ id: 1, agent: 'Codex', request: { op: 'look', words: '' } }]
+						}
+					};
+				}
+				return {
+					ok: true,
+					value: {
+						sequence: 1,
+						agents: [],
+						events: [{ sequence: 1, at: '2026-12-30T10:01:00Z', agent: 'Codex', kind: 'created', text: 'Created B2', addresses: ['B2'] }],
+						canvas: [{ id: 1, agent: 'Codex', request: { op: 'look', words: '' } }]
+					}
+				};
+			}
+			if (method === 'answerLiveCanvas') {
+				answers.push({ arch: String(params.architectureId), id: Number(params.id) });
+				return { ok: true, value: { taken: true } };
+			}
+			return origCall(method, params);
+		};
+		await b.agents.show();
+		await b.agents.sync();
+		await new Promise(resolve => setTimeout(resolve, 30));
+		active = archB;
+		await b.agents.show();
+		await b.agents.sync();
+		await new Promise(resolve => setTimeout(resolve, 30));
+		assert.deepEqual(answers, [{ arch: 'arch-a', id: 1 }, { arch: 'arch-b', id: 1 }]);
+		assert.deepEqual(createdSeen, [['A2'], ['B2']]);
+	} finally { await b.agents.stop(); rmSync(b.root, { recursive: true, force: true }); }
+});

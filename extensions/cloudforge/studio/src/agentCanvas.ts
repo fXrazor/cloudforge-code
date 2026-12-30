@@ -20,6 +20,7 @@ import { visualAncestors } from './resourceHierarchy.ts';
 import { resourceIdentity } from './resourceIdentity.ts';
 import type { HostCanvasAgentMark } from './webviewBridge.ts';
 
+export interface CanvasViewport { readonly x: number; readonly y: number; readonly width: number; readonly height: number; readonly zoom: number }
 export interface AgentCanvasCall { readonly agent: string; readonly request: { readonly op?: unknown; readonly words?: unknown; readonly note?: unknown; readonly edits?: unknown; /** Bring the result into view. */ readonly show?: unknown } }
 export interface AgentCanvasResult { readonly answer: Readonly<Record<string, unknown>>; /** The drawing afterwards, when something changed. */ readonly architecture?: Architecture; readonly note?: string; readonly touched?: readonly string[] }
 
@@ -53,27 +54,40 @@ function readable(architecture: Architecture, problems: readonly BoardProblem[],
 	return problems.length ? { hardToRead: problems.length, first: problems.slice(0, 8).map(problem => told(architecture, problem)) } : { hardToRead: 0, note: `Nothing in ${about} overlaps, sticks out of its box or lies under a line.` };
 }
 
-function look(architecture: Architecture, words: string, marks: readonly HostCanvasAgentMark[], selected: readonly string[]) {
+function overlapsViewport(box: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }, vp: CanvasViewport): boolean {
+	return box.x + box.width >= vp.x && box.x <= vp.x + vp.width && box.y + box.height >= vp.y && box.y <= vp.y + vp.height;
+}
+
+function look(architecture: Architecture, words: string, marks: readonly HostCanvasAgentMark[], selected: readonly string[], viewport?: CanvasViewport) {
 	const boxes = new Map(componentBoxes(architecture).map(box => [box.id, box])); const held = new Map(marks.filter(mark => mark.state === 'working').map(mark => [mark.address, mark.agent]));
-	const wanted = words.toLowerCase().split(/[\s,]+/).filter(Boolean); const locked = new Set([...architecture.resources, ...architecture.items].filter(item => item.canvasLocked).map(item => item.id));
+	const normalized = words.toLowerCase().trim();
+	const onlyVisible = !!viewport && /^(?:in\s*view|visible|viewport|on\s*screen)$/.test(normalized);
+	const onlySelected = /^(?:selected|selection)$/.test(normalized);
+	const wanted = onlyVisible || onlySelected ? [] : normalized.split(/[\s,]+/).filter(Boolean);
+	const selectedSet = new Set(selected);
+	const locked = new Set([...architecture.resources, ...architecture.items].filter(item => item.canvasLocked).map(item => item.id));
 	const rows = [...architecture.resources, ...architecture.items].filter(item => !('kind' in item && item.kind === 'ink' && 'path' in item)).flatMap(item => {
 		const box = boxes.get(item.id); if (!box) { return []; }
+		const inView = viewport ? overlapsViewport(box, viewport) : undefined;
+		if (onlyVisible && !inView) { return []; }
+		if (onlySelected && !selectedSet.has(item.id)) { return []; }
 		const resource = architecture.resources.find(entry => entry.id === item.id); const drawing = resource ? undefined : architecture.items.find(entry => entry.id === item.id)!;
 		const parent = resource ? visualAncestors(architecture, resource)[0]?.id : architecture.items.find(entry => entry.kind === 'frame' && entry.members.includes(item.id))?.id; const ref = agentRef(architecture, item.id); const copies = resource && copiesOf(resource, architecture);
-		const row = { on: ref, name: elementName(architecture, item.id).slice(0, 80), kind: drawing ? drawingName(drawing) : elementKind(architecture, item.id), x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height: Math.round(box.height), ...(copies ? { copies: copies.total ?? 'known after a plan' } : {}), ...(parent ? { in: agentRef(architecture, parent) } : {}), ...(locked.has(item.id) ? { locked: true } : {}), ...(held.has(ref) ? { heldBy: held.get(ref) } : {}), ...(drawing?.kanban ? { board: boardText(drawing.kanban).slice(0, 4_000) } : {}), ...(drawing?.table ? { table: toDbml(schemaOf(architecture, [drawing.id])).trim().slice(0, 4_000) } : {}) };
+		const row = { on: ref, name: elementName(architecture, item.id).slice(0, 80), kind: drawing ? drawingName(drawing) : elementKind(architecture, item.id), x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height: Math.round(box.height), ...(inView ? { inView: true } : {}), ...(copies ? { copies: copies.total ?? 'known after a plan' } : {}), ...(parent ? { in: agentRef(architecture, parent) } : {}), ...(locked.has(item.id) ? { locked: true } : {}), ...(held.has(ref) ? { heldBy: held.get(ref) } : {}), ...(drawing?.kanban ? { board: boardText(drawing.kanban).slice(0, 4_000) } : {}), ...(drawing?.table ? { table: toDbml(schemaOf(architecture, [drawing.id])).trim().slice(0, 4_000) } : {}) };
 		const said = `${row.on} ${row.name} ${row.kind}`.toLowerCase(); return !wanted.length || wanted.some(word => said.includes(word)) ? [row] : [];
 	});
 	const lines = architecture.connections.flatMap(link => { const from = endpointElementId(link.source); const to = endpointElementId(link.target); return from && to ? [{ from: agentRef(architecture, from), to: agentRef(architecture, to), ...(link.label ? { label: link.label.slice(0, 80) } : {}), ...(link.relation ? { relation: relationText(architecture, link) } : {}) }] : []; }).slice(0, 200);
-	const shown = new Set(rows.map(row => row.on)); const layout = readable(architecture, boardProblems(architecture).filter(problem => !wanted.length || [problem.id, problem.with].some(id => shown.has(agentRef(architecture, id)))), wanted.length ? 'what is listed' : undefined);
-	const answer = (count: number) => ({ design: architecture.name, axes: 'x grows to the right, y grows downwards; x and y are the top left corner', selected: selected.slice(0, 20).map(id => agentRef(architecture, id)), layout, elements: rows.slice(0, count), lines, ...(count < rows.length ? { more: `${rows.length - count} more elements. Use words to narrow the list down.` } : {}) });
+	const shown = new Set(rows.map(row => row.on)); const layout = readable(architecture, boardProblems(architecture).filter(problem => (!wanted.length && !onlyVisible && !onlySelected) || [problem.id, problem.with].some(id => shown.has(agentRef(architecture, id)))), wanted.length || onlyVisible || onlySelected ? 'what is listed' : undefined);
+	const vp = viewport ? { x: Math.round(viewport.x), y: Math.round(viewport.y), width: Math.round(viewport.width), height: Math.round(viewport.height), zoom: Number(viewport.zoom.toFixed(2)) } : undefined;
+	const answer = (count: number) => ({ design: architecture.name, axes: 'x grows to the right, y grows downwards; x and y are the top left corner', ...(vp ? { viewport: vp } : {}), selected: selected.slice(0, 20).map(id => agentRef(architecture, id)), layout, elements: rows.slice(0, count), lines, ...(count < rows.length ? { more: `${rows.length - count} more elements. Use words (or "in view" / "selected") to narrow the list down.` } : {}) });
 	let count = Math.min(rows.length, 400); while (count > 1 && JSON.stringify(answer(count)).length > answerLimit) { count = Math.floor(count * 0.7); }
 	return answer(count);
 }
 
-export function agentOnCanvas(architecture: Architecture, call: AgentCanvasCall, setup: EditSetup, marks: readonly HostCanvasAgentMark[] = [], selected: readonly string[] = []): AgentCanvasResult {
+export function agentOnCanvas(architecture: Architecture, call: AgentCanvasCall, setup: EditSetup, marks: readonly HostCanvasAgentMark[] = [], selected: readonly string[] = [], viewport?: CanvasViewport): AgentCanvasResult {
 	const words = text(call.request.words, 300); const refuse = (reason: string, problems?: readonly string[]): AgentCanvasResult => ({ answer: { applied: false, reason, ...(problems ? { problems: problems.slice(0, 20) } : {}) } });
 	switch (call.request.op) {
-		case 'look': return { answer: look(architecture, words, marks, selected) };
+		case 'look': return { answer: look(architecture, words, marks, selected, viewport) };
 		case 'how': {
 			const drawn = canvasAbilities.filter(item => !item.terraform); const found = (words ? findAbilities(words, 'design', 12) : []).filter(item => !item.terraform).slice(0, 8);
 			return { answer: { ...(found.length ? { edits: found.map(describeAbility) } : {}), all: drawn.map(item => item.id).join(', '), naming: 'Name an element by "on" from look. A new element can be given a short name with "as" and used in later edits of the same call.' } };

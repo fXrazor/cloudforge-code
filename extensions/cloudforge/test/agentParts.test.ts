@@ -79,4 +79,5 @@ test('agent parts: the page shows usual sizes before the first chat and lists a 
 	assert.ok(toolGroups({ choices: NOTHING_OFF, skills: [] }).at(-1)!.always);
 	const view = buildLearningStudioHtml({ activeTab: 'parts', skillCategoryFilter: 'all', skills: [], blueprints: [], grants: [], vscodeAgentEnabled: true, aiConnections: { engine: { state: 'ready' }, accounts: [], subscriptions: true, parts: first } }, 'n');
 	assert.match(view, /<h1 class="rail-title">Agent settings/);
+	assert.match(view, /Fast mode<\/button>/);
 });

@@ -51,3 +51,20 @@ test('elements glide from where they are seen, also into another container', () 
 	const inside = planGlide([frame, { id: 'a', position: at(400, 100) }], [frame, { id: 'a', position: at(20, 20), parentId: 'f' }])!; assert.deepEqual(glideAt(inside, 'a', 0), at(300, 0));
 	assert.equal(planGlide([{ id: 'a', position: at(0, 0) }], [{ id: 'a', position: at(8, 0) }]), undefined, 'a nudge is immediate'); assert.equal(planGlide([], [{ id: 'a', position: at(80, 0) }]), undefined, 'new elements appear in place');
 });
+
+test('look includes viewport bounds, marks inView elements, and filters by "in view" or "selected"', () => {
+	const vp = { x: vm.positions.visual.x - 10, y: vm.positions.visual.y - 10, width: 120, height: 120, zoom: 1.25 };
+	const all = agentOnCanvas(design, { agent: 'Codex', request: { op: 'look' } }, setup, [], [vm.id], vp).answer as {
+		viewport: { x: number; y: number; width: number; height: number; zoom: number };
+		elements: { on: string; inView?: boolean }[];
+	};
+	assert.equal(all.viewport.zoom, 1.25);
+	assert.equal(all.elements.find(el => el.on === address)?.inView, true);
+
+	const visible = agentOnCanvas(design, { agent: 'Codex', request: { op: 'look', words: 'in view' } }, setup, [], [vm.id], vp).answer as { elements: { on: string; inView?: boolean }[] };
+	assert.ok(visible.elements.length >= 1 && visible.elements.every(el => el.inView === true));
+	assert.ok(visible.elements.some(el => el.on === address));
+
+	const picked = agentOnCanvas(design, { agent: 'Codex', request: { op: 'look', words: 'selected' } }, setup, [], [vm.id], vp).answer as { elements: { on: string }[] };
+	assert.deepEqual(picked.elements.map(el => el.on), [address]);
+});

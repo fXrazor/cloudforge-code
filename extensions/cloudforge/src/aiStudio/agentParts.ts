@@ -190,6 +190,8 @@ export function renderAgentParts(parts: AgentParts): string {
 	const segments = use.parts.filter(part => part.tokens > 0);
 	const share = (tokens: number) => `${Math.max(1, Math.round(tokens / Math.max(1, use.total) * 100))}%`;
 	const optional = groups.filter(group => !group.always).flatMap(group => group.tools.map(tool => tool.name));
+	const leanOffIds = new Set(['project', 'templates', 'quiz', 'steps', 'pages', 'versions', 'keys', 'web']);
+	const leanOff = groups.filter(group => leanOffIds.has(group.id)).flatMap(group => group.tools.map(tool => tool.name));
 	const groupRow = (group: GroupRow) => `<div class="part${group.some ? '' : ' off'}">
 			<div class="part-what"><strong>${escape(group.name)}</strong><div class="meta">${escape(group.about)}</div>
 				${group.tools.length > 1 ? `<details id="tools-${escape(group.id)}"><summary>${group.tools.length} tools</summary>${group.tools.map(tool => `<div class="part-tool"><span>${escape(readable(tool.name))}</span><span class="part-size">${tool.tokens ? number(tool.tokens) : ''}</span>${group.always ? '' : toggle('tool', [tool.name], readable(tool.name), tool.on)}</div>`).join('')}</details>` : ''}
@@ -208,7 +210,7 @@ export function renderAgentParts(parts: AgentParts): string {
 	</section>
 	<section class="entry">
 		<div class="entry-head"><div><h3>Tools</h3><div class="meta">The description of every tool that is on goes along with every message. A tool that is off costs nothing, and the agent cannot use it. Changes work from your next message.</div></div>
-			<div class="row-actions-inline"><button type="button" class="ghost-btn" data-action="agentSwitch" data-kind="tool" data-names="${escape(optional.join(' '))}" data-on="false">Turn all off</button><button type="button" class="ghost-btn" data-action="agentSwitch" data-kind="tool" data-names="${escape(optional.join(' '))}" data-on="true">Turn all on</button></div></div>
+			<div class="row-actions-inline"><button type="button" class="ghost-btn" data-action="agentSwitch" data-kind="tool" data-names="${escape(leanOff.join(' '))}" data-on="false" title="Turns off heavy secondary tools (quizzes, templates, pages, SSH, versions) to cut prompt tokens and speed up replies">Fast mode</button><button type="button" class="ghost-btn" data-action="agentSwitch" data-kind="tool" data-names="${escape(optional.join(' '))}" data-on="false">Turn all off</button><button type="button" class="ghost-btn" data-action="agentSwitch" data-kind="tool" data-names="${escape(optional.join(' '))}" data-on="true">Turn all on</button></div></div>
 		${chat.map(groupRow).join('')}
 		<h4 class="part-head">Only in CloudForge Agents</h4>
 		${agents.map(groupRow).join('')}

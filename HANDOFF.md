@@ -1,5 +1,17 @@
 # CloudForge Code OSS handoff
 
+## Multi-architecture canvas bridge fixes, live viewport context, and Fast mode tool preset, 30 December 2026
+
+Antigravity, branch `fXrazor/agent-canvas-and-orchestration-fixes` (on `7dbcec1c6a9`), paired with `cloudforge-backend` branch `fXrazor/live-canvas-show-and-edit-release` and `cloudforge-agent` branch `fXrazor/subagent-timeout-and-door-cache` (all draft PRs, none merged, no installer built).
+
+- **Fixed cross-architecture `agents.ts` live canvas & room bugs (`src/aiStudio/agents.ts`, `test/agents.test.ts`):**
+  - Keyed `canvasTaken` by `${architectureId}:${callId}` instead of bare `callId` (pruning old architecture entries on switch), fixing silent drops of `cloudforge_live_canvas` calls when switching architectures whose `.canvas.json` counters both start at `id: 1`.
+  - Tracked `seenCreatedSeq` per `architectureId` (`Map<string, number>`) so switching from a high-sequence architecture to a fresh architecture never suppresses Project Explorer auto-refresh on `cloudforge_new_architecture`.
+  - Reset `known`, `renamed`, and `drawn` (and cleared marks on the previous canvas) when switching `shown` architecture with Live Editing off, preventing stale agent cursors and skipped room events.
+- **Live viewport context on canvas `look` (`studio/src/agentCanvas.ts`, `studio/src/App.tsx`, `studio/src/agentCanvas.test.ts`):** Computes the visible React Flow canvas bounds (`x`, `y`, `width`, `height`, `zoom`) and passes them to `agentOnCanvas`. `look()` now returns `viewport`, marks visible elements with `inView: true`, and supports `words: "in view"` / `"visible"` / `"selected"` filters so agents know exactly what the user is looking at.
+- **1-click Fast mode tool preset (`src/aiStudio/agentParts.ts`, `test/agentParts.test.ts`):** Added a **Fast mode** button beside `Turn all off` / `Turn all on` in *Skills and tokens* that disables heavy secondary tool groups (`project`, `templates`, `quiz`, `steps`, `pages`, `versions`, `keys`, `web`) to cut ~3,500+ tokens per message while keeping core reading/building, design review, comments/canvas, docs, and helper agents enabled.
+- **Checks:** `tsc -p extensions/cloudforge/tsconfig.json --noEmit`, Studio `tsc --noEmit`, `agents.test.ts`, `agentParts.test.ts`, `studio/src/agentCanvas.test.ts` (all pass). Not run: packaged Windows app or live interactive desktop smoke test.
+
 ## Fast Workbench Chat 429 recovery, Orca-style provider-rail model picker, and OpenCode-style Agent settings, 30 December 2026
 
 Antigravity, branch `fXrazor/workbench-chat-speed-and-opencode-ui` (on `105d3d47204`), paired with `cloudforge-agent` branch `fXrazor/fast-retry-and-status-events` (both draft PRs, none merged, no installer built). Extension only, under `extensions/cloudforge/src/ai/`, `src/aiStudio/`, and `src/learning/`.
