@@ -49,3 +49,24 @@ test('a personal import accepts only pinned Git or explicit local paths without 
 	assert.equal(personalImport({ ...personal, source: '../shared/network' })?.source, '../shared/network');
 	assert.equal(customSource('Git', 'git::https://example.com/net.git', 'main'), undefined);
 });
+
+test('personal imports stay available without a standalone public view', () => {
+	const { contributes } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+	assert.ok(!contributes.viewsContainers.activitybar.some((view: { id: string }) => view.id === 'cloudforge-modules'));
+	assert.equal(contributes.views['cloudforge-modules'], undefined);
+	assert.equal(contributes.views.cloudforge.find((view: { id: string }) => view.id === 'cloudforge.modules')?.visibility, 'collapsed');
+	for (const command of ['cloudforge.openModuleLibrary', 'cloudforge.removeModuleSource']) {
+		assert.ok(contributes.commands.some((entry: { command: string }) => entry.command === command));
+	}
+});
+
+test('existing pinned references remain readable but cannot enter through personal import', () => {
+	assert.ok(pins.length >= 10);
+	for (const pin of pins) {
+		const [source, version] = pin.typeName.split('@');
+		const provider = source.endsWith('/google') ? 'gcp' : source.endsWith('/aws') ? 'aws' : 'azure';
+		const ref = { name: 'existing', sourceKind: 'Registry', source, version, provider };
+		assert.deepEqual(parseReference(ref, pins), ref);
+		assert.equal(personalImport(ref), undefined);
+	}
+});

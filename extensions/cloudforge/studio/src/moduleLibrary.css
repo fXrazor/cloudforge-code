@@ -9,7 +9,7 @@
 	box-shadow: none;
 }
 .module-workbench .module-import::backdrop { background: transparent; }
-.module-workbench .module-import:not(.is-discovering) .module-form { max-width: 620px; margin: 20px auto; }
+.module-workbench .module-import .module-form { max-width: 620px; margin: 20px auto; }
 .module-workbench .module-form .destinations { display: flex; flex-wrap: wrap; gap: 8px; }
 .module-workbench .destinations button:not(.module-add), .module-workbench .module-form select {
 	background: var(--surface);
@@ -20,7 +20,3 @@
 	font: inherit;
 }
 .module-workbench .destinations button:not(.module-add):hover { background: var(--hover); }
-.module-workbench .module-preview .module-form { grid-template-columns: minmax(0, 1fr); }
-@media (min-width: 1100px) {
-	.module-workbench .module-preview .module-form { grid-template-columns: minmax(0, 1fr) auto; }
-}

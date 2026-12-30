@@ -53,7 +53,6 @@ if (stageMedia) {
 	await rm(output, { recursive: true, force: true });
 }
 await mkdir(output, { recursive: true });
-await cp(path.join(directory, 'src/moduleCatalogue.json'), path.join(output, 'moduleCatalogue.json'));
 if (!stageMedia) {
 	await cp(path.join(directory, 'index.html'), path.join(output, 'index.html'));
 	await cp(path.join(directory, 'documents.html'), path.join(output, 'documents.html'));
