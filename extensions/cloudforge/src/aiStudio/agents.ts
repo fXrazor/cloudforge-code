@@ -57,6 +57,7 @@ export interface AgentsHost {
 	models(): Promise<{ readonly baseURL: string; readonly key: string; readonly models: readonly BridgeModel[] }>;
 	subscriptions(): readonly string[];
 	model(): string | undefined;
+	helperModel?(): { readonly providerID: string; readonly id: string } | undefined;
 	confirmLive(architecture: string): Promise<boolean>;
 	changed(): void;
 	/** Draws what agents hold and just changed on the canvas of this architecture. */
@@ -294,7 +295,7 @@ export class Agents {
 		await writeFile(this.file('model-key'), key, { encoding: 'utf8', mode: 0o600 });
 		await this.replace('engine.json', agentConfig({
 			rules: engine.rules, plugin: engine.plugin, scopesFile: this.file('scopes.json'), choicesFile: choicesFile(this.host.dataRoot), ownAgents: ownAgentsFolder(this.host.dataRoot), baseURL, keyFile: this.file('model-key'), models,
-			subscriptions: this.host.subscriptions(), model: this.host.model()
+			subscriptions: this.host.subscriptions(), model: this.host.model(), helperModel: this.host.helperModel?.()
 		}));
 	}
 

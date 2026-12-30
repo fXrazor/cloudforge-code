@@ -846,11 +846,15 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
 		};
 		const response = await openStream(target.displayName, `${target.baseUrl}/chat/completions`, headers, body, signal);
 		const pendingToolCalls = new Map<number, { id: string; name: string; args: string }>();
+		let truncated = false;
 
 		for await (const line of streamLines(target.displayName, response)) {
 			const parsed = parseOpenAiSseLine(line);
 			if (!parsed) {
 				continue;
+			}
+			if (parsed.truncated) {
+				truncated = true;
 			}
 			if (parsed.thinking) {
 				progress.report(new LanguageModelThinkingPart(parsed.thinking));
@@ -878,7 +882,7 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
 			if (!tc.name) {
 				continue;
 			}
-			progress.report(new LanguageModelToolCallPart(tc.id, tc.name, toolInput(tc.name, tc.args)));
+			progress.report(new LanguageModelToolCallPart(tc.id, tc.name, toolInput(tc.name, tc.args, truncated)));
 		}
 	}
 
@@ -898,11 +902,15 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
 			'anthropic-version': '2023-06-01'
 		}, body, signal);
 		const pendingTools = new Map<number, { id: string; name: string; args: string }>();
+		let truncated = false;
 
 		for await (const line of streamLines(target.displayName, response)) {
 			const evt = parseAnthropicSseLine(line);
 			if (!evt) {
 				continue;
+			}
+			if (evt.truncated) {
+				truncated = true;
 			}
 			if (evt.thinking) {
 				progress.report(new LanguageModelThinkingPart(evt.thinking));
@@ -923,7 +931,7 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
 		}
 
 		for (const tc of pendingTools.values()) {
-			progress.report(new LanguageModelToolCallPart(tc.id, tc.name, toolInput(tc.name, tc.args)));
+			progress.report(new LanguageModelToolCallPart(tc.id, tc.name, toolInput(tc.name, tc.args, truncated)));
 		}
 	}
 

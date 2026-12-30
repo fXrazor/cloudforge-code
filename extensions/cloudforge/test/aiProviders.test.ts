@@ -280,6 +280,9 @@ test('errors inside a stream and cut-off tool calls are not taken for answers', 
 	assert.equal(streamError('data: [DONE]'), undefined);
 	assert.deepEqual(toolInput('a', ''), {});
 	assert.throws(() => toolInput('cloudforge_node', '{"ref":"azurerm'), /cut off while it was calling cloudforge_node/);
+	assert.throws(() => toolInput('cloudforge_build', '{"hcl":"resource', true), /hit its output token limit while calling cloudforge_build/);
+	assert.deepEqual(parseOpenAiSseLine('data: {"choices":[{"delta":{},"finish_reason":"length"}]}'), { truncated: true });
+	assert.deepEqual(parseAnthropicSseLine('data: {"type":"message_delta","delta":{"stop_reason":"max_tokens"}}'), { truncated: true });
 });
 
 test('OpenRouter models come with their own limits and prices, and only those that can work as an agent', () => {

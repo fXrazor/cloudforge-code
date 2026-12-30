@@ -35,12 +35,19 @@ test('agents: only this computer\'s own answers are used', () => {
 test('agents: CloudForge Agent keeps the engine rules and uses connected models only', () => {
 	const config = agentConfig({
 		rules: { policies: [{ action: 'tool.use', resource: 'shell:tofu apply*', effect: 'deny' }] }, plugin: '/plugin', ownAgents: '/data/my-agents', scopesFile: '/scopes.json', choicesFile: '/choices.json', baseURL: 'http://127.0.0.1:1/v1', keyFile: '/key',
-		models: [{ key: 'a/b', name: 'B', maxInputTokens: 1, maxOutputTokens: 1 }], subscriptions: ['claude-agent'], model: 'amazon-bedrock/x'
-	}) as { policies: { action: string; resource: string; effect: string }[]; model?: string; providers: { cloudforge: { env?: unknown; settings: { apiKey: string } } } };
+		models: [{ key: 'a/b', name: 'B', maxInputTokens: 1, maxOutputTokens: 1 }], subscriptions: ['claude-agent'], model: 'amazon-bedrock/x', helperModel: { providerID: 'amazon-bedrock', id: 'y' }
+	}) as { policies: { action: string; resource: string; effect: string }[]; model?: string; plugins: { options: { helperModel?: unknown } }[]; providers: { cloudforge: { env?: unknown; settings: { apiKey: string } } } };
 	assert.deepEqual(config.policies.map(p => `${p.action} ${p.resource} ${p.effect}`), ['tool.use shell:tofu apply* deny', 'provider.use * deny', 'provider.use cloudforge allow', 'provider.use claude-agent allow']);
 	assert.equal(config.model, undefined);
+	assert.equal(config.plugins[0].options.helperModel, undefined);
 	assert.equal(config.providers.cloudforge.settings.apiKey, '{file:/key}');
 	assert.equal(config.providers.cloudforge.env, undefined);
+
+	const withHelper = agentConfig({
+		rules: {}, plugin: '/plugin', ownAgents: '/data/my-agents', scopesFile: '/scopes.json', choicesFile: '/choices.json', baseURL: 'http://127.0.0.1:1/v1', keyFile: '/key',
+		models: [{ key: 'a/b', name: 'B', maxInputTokens: 1, maxOutputTokens: 1 }], subscriptions: ['claude-agent'], helperModel: { providerID: 'claude-agent', id: 'claude-haiku' }
+	}) as { plugins: { options: { helperModel?: unknown } }[] };
+	assert.deepEqual(withHelper.plugins[0].options.helperModel, { providerID: 'claude-agent', id: 'claude-haiku' });
 });
 
 test('agents: opening the window puts an agent in front, and starts a chat only when there is none', () => {

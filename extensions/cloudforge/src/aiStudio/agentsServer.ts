@@ -146,14 +146,16 @@ function joinedServer(runtime: Runtime): AgentsServer {
 	let over: (said: string) => void = () => undefined;
 	const closed = new Promise<string>(resolve => { over = resolve; });
 	let left = false;
+	let timer: ReturnType<typeof setTimeout> | undefined;
 	const look = (missed: number) => {
-		setTimeout(async () => {
+		timer = setTimeout(async () => {
 			if (left) { return; }
 			if (await answers(runtime)) { look(0); } else if (missed) { over(''); } else { look(1); }
-		}, missed ? 1_000 : WATCH_MS).unref();
+		}, missed ? 1_000 : WATCH_MS);
+		timer.unref();
 	};
 	look(0);
-	return { ...serverFor(runtime, undefined, undefined, closed), async stop() { left = true; } };
+	return { ...serverFor(runtime, undefined, undefined, closed), async stop() { left = true; clearTimeout(timer); over(''); } };
 }
 
 /** Starts the server, or joins the one another CloudForge window already runs on the same data. */

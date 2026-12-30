@@ -782,6 +782,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			},
 			subscriptions: () => workspace.getConfiguration('cloudforge.aiStudio').get<boolean>('subscriptions', true) ? this.accounts.filter(a => a.connected && !a.problem).map(a => a.providerID) : [],
 			model: () => this.model,
+			helperModel: () => this.helperNow(),
 			confirmLive: async name => {
 				const yes = l10n.t('Turn on live editing');
 				return await window.showWarningMessage(l10n.t('Let the agents in CloudForge Agents change {0} directly?', name), {
@@ -1989,6 +1990,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		if (!picked || (model && modelKey(model)) === now) { return; }
 		this.helper = model;
 		await this.context.globalState.update(HELPER_KEY, model);
+		if (this.agentStudio.running) { void this.agentStudio.writeEngineConfig().catch(() => undefined); }
 		this.consent = undefined;
 		await this.restartSoon();
 	}

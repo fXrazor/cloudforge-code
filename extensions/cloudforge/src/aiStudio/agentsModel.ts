@@ -134,6 +134,8 @@ export function agentConfig(input: {
 	readonly subscriptions: readonly string[];
 	/** `provider/model` of the chat, so a new agent starts with the model the user already chose. */
 	readonly model?: string;
+	/** Optional faster model for parallel Builder / helper subagents. */
+	readonly helperModel?: { readonly providerID: string; readonly id: string };
 }): Record<string, unknown> {
 	const providers = bridgeProviderConfig(input.baseURL, input.models) as Record<string, { env?: unknown; settings: Record<string, unknown> }>;
 	for (const provider of Object.values(providers)) {
@@ -149,7 +151,7 @@ export function agentConfig(input: {
 		policies: [...(Array.isArray(input.rules.policies) ? input.rules.policies : []), use('*', 'deny'), ...allowed.map(id => use(id, 'allow'))],
 		default_agent: 'architect',
 		...(input.model && allowed.includes(input.model.split('/')[0]) ? { model: input.model } : {}),
-		plugins: [{ package: input.plugin, options: { scopesFile: input.scopesFile, choicesFile: input.choicesFile, agentDirs: [input.ownAgents], door: { url: `${input.baseURL}/direct`, keyFile: input.keyFile } } }],
+		plugins: [{ package: input.plugin, options: { scopesFile: input.scopesFile, choicesFile: input.choicesFile, agentDirs: [input.ownAgents], ...(input.helperModel && allowed.includes(input.helperModel.providerID) ? { helperModel: input.helperModel } : {}), door: { url: `${input.baseURL}/direct`, keyFile: input.keyFile } } }],
 		...(input.models.length ? { providers } : {})
 	};
 }
