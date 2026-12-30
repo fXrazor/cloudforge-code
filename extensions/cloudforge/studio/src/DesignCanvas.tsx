@@ -11,7 +11,7 @@ import { ConnectionOverlays, labelIsAuthored } from './ConnectionOverlays.tsx';
 import { DependencyTools, dependencyStyle } from './DependencyTools.tsx';
 import { ConnectionCreate } from './ConnectionCreate.tsx';
 import { canConnect, canConnectEndpoints, connectionAnchor } from './designConnections.ts';
-import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type RefObject, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type RefObject, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { applyCanvasCommand, canvasElements, connectedCopyPosition, connectedElementIds, expandGroups, normaliseRotation, resizeSelectionBoxes, selectionFragment, stickyClusterFromText, freeDrawingSpot, type ResizeAnchor, type ConnectedCopyDirection, type TextAppearance } from './canvasOperations.ts';
 import { boxAt, elementsAt, nextBeneath } from './canvasHit.ts';
@@ -50,6 +50,7 @@ import { CanvasGrid } from './CanvasGrid.tsx';
 import { rememberCanvasView, storedCanvasView, type CanvasViewPreferences, type GridStyle } from './canvasView.ts';
 import { canvasFitInsets, canvasFitPadding } from './fitCanvas.ts';
 import { isReducedMotion } from './blockAdded.ts';
+import { minimapClick, minimapFlowPoint } from './minimapClick.ts';
 import { ViewChoice, ViewSection, ViewToggle } from './CanvasViewControls.tsx';
 import type { CloudDriftView } from '../../src/deploy/cloudDrift.ts';
 import { AgentMarks } from './AgentMarks.tsx';
@@ -322,6 +323,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 	}, []);
 	// An automatic first fit is redone when panels settle (e.g. the inspector opens on load), until the user moves the view.
 	const autoFit = useRef<{ mode?: DesignMode; at: number }>({ at: 0 });
+	const minimapPress = useRef<{ x: number; y: number; at: { x: number; y: number } } | null>(null);
 	useEffect(() => {
 		const element = bounds.current; if (!element || !flow) { return; }
 		let frame = 0;
@@ -692,6 +694,25 @@ export const DesignCanvas = memo(function DesignCanvas({
 	}
 	function sameSelection(a: readonly string[], b: readonly string[]) { return a.length === b.length && a.every(id => b.includes(id)); }
 	function nodeSizes() { return Object.fromEntries((flow?.getNodes() ?? []).map(node => [node.id, { width: node.measured?.width ?? 112, height: node.measured?.height ?? 92 }])); }
+	/** A click on the minimap puts that point in the middle of the screen. Dragging still pans, and the zoom stays. */
+	function goToMinimapPoint(point: { x: number; y: number }) {
+		if (!flow) { return; }
+		autoFit.current = { at: 0 };
+		// Left out, setCenter jumps to the maximum zoom.
+		void flow.setCenter(point.x, point.y, { zoom: flow.getZoom(), duration: isReducedMotion() ? 0 : 180 });
+	}
+	function rememberMinimapPress(event: ReactPointerEvent<HTMLDivElement>) {
+		if (event.button !== 0) { return; }
+		const svg = event.currentTarget.querySelector('svg');
+		const inverse = svg instanceof SVGSVGElement ? svg.getScreenCTM()?.inverse() : undefined;
+		minimapPress.current = inverse ? { x: event.clientX, y: event.clientY, at: minimapFlowPoint(inverse, event.clientX, event.clientY) } : null;
+	}
+	function finishMinimapPress(event: ReactPointerEvent<HTMLDivElement>) {
+		const press = minimapPress.current;
+		minimapPress.current = null;
+		if (!press || event.button !== 0 || !minimapClick(event.clientX - press.x, event.clientY - press.y)) { return; }
+		goToMinimapPoint(press.at);
+	}
 	function fitConnectionsAndNodes(connectionId?: string) {
 		if (!flow) { return; }
 		const links = architecture.connections.filter(link => connectionId ? link.id === connectionId : needsConnectionOverlay(link));
@@ -1246,8 +1267,8 @@ export const DesignCanvas = memo(function DesignCanvas({
 					const source = architecture.items.find(item => item.id === selectedIds[0]);
 					if (source) { spawnConnected(source, direction); }
 				}}/>}
-				{minimap && <MiniMap<CanvasNode> pannable zoomable ariaLabel="Canvas minimap" style={{ width: 176, height: 112 }} nodeComponent={CanvasMinimapNode}
-					nodeClassName={minimapNodeClass} maskColor="color-mix(in srgb, var(--canvas) 45%, transparent)" maskStrokeColor="var(--muted)" />}
+				{minimap && <div className="canvas-minimap-hit" onPointerDown={rememberMinimapPress} onPointerUp={finishMinimapPress}><MiniMap<CanvasNode> pannable zoomable ariaLabel="Canvas minimap. Click to move the view there." style={{ width: 176, height: 112 }} nodeComponent={CanvasMinimapNode}
+					nodeClassName={minimapNodeClass} maskColor="color-mix(in srgb, var(--canvas) 45%, transparent)" maskStrokeColor="var(--muted)" /></div>}
 				{!creatingConnection && !selectedConnection && selectedIds.some(id=>canvasElements(architecture).some(item=>item.id===id)) && <SelectionAnchor ids={selectedIds.filter(id=>canvasElements(architecture).some(item=>item.id===id))} canvas={bounds} offset={copyHandles ? 46 : 14}>{mode === 'visual' ? <SelectionControls onMindAdd={onMindAdd} architecture={architecture} ids={selectedIds} dispatch={dispatch} run={run} hasClipboard={hasClipboard} hasStyleClipboard={hasStyleClipboard} canSaveTemplate={!!onSaveSelectionAsTemplate} mode={mode} onInspect={onOpen} container={bounds.current}/> : <section className="selection-controls" aria-label="Graph inspection controls">{selectedIds.length === 1 && architecture.resources.some(resource => resource.id === selectedIds[0]) && <button onClick={() => onOpenDetails(selectedIds[0])}>Inspect resource</button>}<button onClick={() => run('fit')}>Focus selection</button><button onClick={() => run('clear')}>Clear selection</button></section>}</SelectionAnchor>}
 			</ReactFlow>
 			{selectedDependency && dependencyPick && mode === 'visual' && <DependencyTools architecture={architecture} dependency={selectedDependency} at={dependencyPick} dispatch={dispatch} onOpen={id => { setDependencyPick(undefined); onOpen(id); }} onClose={() => { setDependencyPick(undefined); bounds.current?.focus(); }}/>}

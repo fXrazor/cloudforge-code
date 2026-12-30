@@ -1,5 +1,9 @@
 # CloudForge Code OSS handoff
 
+## Canvas minimap click, 30 December 2026
+
+Clicking the design canvas minimap moves the view to that point. The zoom stays as it is. Dragging the minimap still pans. Turn the minimap on from View, or from the map button beside the zoom controls. Reload the extension host to see it. No installer.
+
 ## Wider chat model picker, 30 December 2026
 
 The model control in chat was too narrow, so a name such as `opencode/Muse Ember 1.1 Free` was cut off before Free. The same width change is in AI Studio here and in CloudForge Agents (`cloudforge-orca`, branch `fXrazor/wider-model-picker`).
