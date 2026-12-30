@@ -36,6 +36,17 @@ export function parseReference(value: unknown, pins: ModulePin[]): ModuleReferen
 	return { name, source, version, sourceKind, provider };
 }
 
+// Validate new imports independently of the compatibility pins used for existing projects.
+export function personalImport(value: unknown): ModuleReference | undefined {
+	const ref = parseReference(value, []);
+	if (!ref) { return; }
+	if (ref.sourceKind === 'Local') {
+		const relative = ref.source.replace(/^(?:\.\.\/)+|^\.\//, '');
+		if (relative.split('/').some(part => part === '.' || part === '..')) { return; }
+	}
+	return ref;
+}
+
 export function inputLiteral(type: string | undefined, text: string): string | undefined {
 	const kind = type?.replace(/^\$\{/, '').match(/^\w+/)?.[0];
 	let value: unknown = text;

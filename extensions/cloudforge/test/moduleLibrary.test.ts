@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { customSource, inputLiteral, moduleBlock, parseReference } from '../src/modules/reference.ts';
+import { personalImport, customSource, inputLiteral, moduleBlock, parseReference } from '../src/modules/reference.ts';
 
 const pins = JSON.parse(readFileSync(new URL('../studio/src/moduleCatalogue.json', import.meta.url), 'utf8'));
 const personal = { name: 'network', sourceKind: 'Local', source: './modules/network', provider: 'aws', version: '' };
@@ -40,4 +40,12 @@ test('literal inputs escape templates and retain structured types', () => {
 	assert.equal(inputLiteral('number', '1e999'), undefined);
 	assert.equal(inputLiteral('list(map(string))', '{}'), undefined);
 	assert.equal(inputLiteral('list(map(string))', '[{"name":"web"}]'), '[{"name":"web"}]');
+});
+
+test('a personal import accepts only pinned Git or explicit local paths without catalogue access', () => {
+	for (const source of ['./modules/../escape', './.', '../private/..', '/absolute', './folder/file?ref=main']) {
+		assert.equal(personalImport({ ...personal, source }), undefined);
+	}
+	assert.equal(personalImport({ ...personal, source: '../shared/network' })?.source, '../shared/network');
+	assert.equal(customSource('Git', 'git::https://example.com/net.git', 'main'), undefined);
 });

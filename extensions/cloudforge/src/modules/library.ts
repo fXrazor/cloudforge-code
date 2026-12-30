@@ -5,7 +5,7 @@
 import { randomBytes } from 'node:crypto';
 import { commands, EventEmitter, l10n, ThemeIcon, TreeItem, Uri, ViewColumn, window, workspace, type ExtensionContext, type TextDocument, type WebviewPanel } from 'vscode';
 import { buildStudioWebviewHtml } from '../canvas/canvasEngine';
-import { inputLiteral, moduleBlock, parseReference, type ModulePin, type ModuleReference } from './reference';
+import { moduleBlock, parseReference, personalImport, type ModuleReference } from './reference';
 
 interface Target {
 	id: string;
@@ -19,7 +19,7 @@ interface Target {
 const personalKey = 'cloudforge.personalModuleSources';
 const command = 'cloudforge.openModuleLibrary';
 
-export function registerModuleLibrary(context: ExtensionContext, target: () => Target | undefined, search: (query: string) => Promise<string[]>) {
+export function registerModuleLibrary(context: ExtensionContext, target: () => Target | undefined) {
 	let panel: WebviewPanel | undefined;
 	const changes = new EventEmitter<void>();
 	const saved = () => context.workspaceState.get<unknown[]>(personalKey, []).flatMap(raw => {
@@ -43,9 +43,7 @@ export function registerModuleLibrary(context: ExtensionContext, target: () => T
 			return;
 		}
 		const root = Uri.joinPath(context.extensionUri, 'media', 'studio');
-		const pins = JSON.parse(Buffer.from(await workspace.fs.readFile(Uri.joinPath(root, 'moduleCatalogue.json'))).toString('utf8')) as ModulePin[];
-		if (panel) { return; }
-		const view = window.createWebviewPanel('cloudforge.modules', l10n.t('Modules'), ViewColumn.Active,
+		const view = window.createWebviewPanel('cloudforge.modules', l10n.t('Import module'), ViewColumn.Active,
 			{ enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [root] });
 		panel = view;
 		view.iconPath = Uri.joinPath(context.extensionUri, 'resources', 'modules', 'modules-mark-purple.svg');
@@ -53,18 +51,13 @@ export function registerModuleLibrary(context: ExtensionContext, target: () => T
 		let busy = false;
 		view.webview.onDidReceiveMessage(async (message: unknown) => {
 			if (!message || typeof message !== 'object') { return; }
-			const { type, reference, query } = message as Record<string, unknown>;
+			const { type, reference } = message as Record<string, unknown>;
 			if (type === 'closeLibrary') { view.dispose(); return; }
 			if (type === 'libraryReady') {
 				if (initial) { await view.webview.postMessage({ type: 'pickPersonal', initial }); }
 				return;
 			}
-			if (type === 'searchReadyModules' && typeof query === 'string' && query.length <= 300) {
-				const matches = await search(query).catch(() => []);
-				await view.webview.postMessage({ type: 'readyModuleMatches', query, matches });
-				return;
-			}
-			const ref = parseReference(reference, pins);
+			const ref = personalImport(reference);
 			if (!ref && (type === 'canvas' || type === 'file' || type === 'remember')) {
 				void window.showWarningMessage(l10n.t('Check the module name, source and version, then try again.')); return;
 			}
@@ -78,7 +71,7 @@ export function registerModuleLibrary(context: ExtensionContext, target: () => T
 					}
 					await context.workspaceState.update(personalKey, [...list.filter(item => item.name !== ref.name), ref]);
 					changes.fire();
-					void window.showInformationMessage(l10n.t('Saved {0} in Modules for this workspace.', ref.name));
+					void window.showInformationMessage(l10n.t('Saved {0} in My modules for this workspace.', ref.name));
 					return;
 				}
 				const graph = target();
@@ -94,7 +87,7 @@ export function registerModuleLibrary(context: ExtensionContext, target: () => T
 						current.add(ref);
 					}
 				} else if (type === 'file') {
-					await insert(ref, pins.find(p => p.typeName === ref.source + '@' + ref.version), graph, target);
+					await insert(ref, graph, target);
 				}
 			} catch {
 				void window.showWarningMessage(l10n.t('The target changed or the edit failed. Check the open architecture and try again.'));
@@ -110,7 +103,7 @@ export function registerModuleLibrary(context: ExtensionContext, target: () => T
 	context.subscriptions.push(changes, { dispose: () => panel?.dispose() },
 		window.registerTreeDataProvider<TreeItem>('cloudforge.modules', {
 			onDidChangeTreeData: changes.event, getTreeItem: item => item,
-			getChildren: () => [entry(l10n.t('Browse and import modules'), 'search'),
+			getChildren: () => [entry(l10n.t('Import module…'), 'search'),
 				...saved().sort((a, b) => a.name.localeCompare(b.name)).map(item => entry(item.name, 'package', item))]
 		}),
 		commands.registerCommand(command, open),
@@ -122,7 +115,7 @@ export function registerModuleLibrary(context: ExtensionContext, target: () => T
 		}));
 }
 
-async function insert(ref: ModuleReference, pin: ModulePin | undefined, graph: Target, target: () => Target | undefined) {
+async function insert(ref: ModuleReference, graph: Target, target: () => Target | undefined) {
 	if (graph.busy) { void window.showWarningMessage(l10n.t('Save your canvas changes before inserting into a file.')); return; }
 	const files = workspace.textDocuments.filter(doc => doc.uri.scheme === 'file' && /\.tf$/i.test(doc.uri.path) && graph.owns(doc));
 	if (!files.length) { void window.showWarningMessage(l10n.t('Open a Terraform file in {0}, then choose Insert into file again.', graph.name)); return; }
@@ -130,19 +123,7 @@ async function insert(ref: ModuleReference, pin: ModulePin | undefined, graph: T
 	if (!pick) { return; }
 	const { doc } = pick;
 	const version = doc.version;
-	const inputs: Record<string, string> = Object.create(null);
-	for (const [key, field] of Object.entries(pin?.inputs ?? {})) {
-		if (!field.required) { continue; }
-		if (field.sensitive) { void window.showWarningMessage(l10n.t('Use the canvas to supply a sensitive variable.')); return; }
-		const text = await window.showInputBox({
-			title: ref.name + ' · ' + key, prompt: field.description?.slice(0, 260),
-			placeHolder: field.type === 'string' ? l10n.t('Text without quotes') : l10n.t('Enter JSON for {0}', field.type ?? 'this input'),
-			validateInput: text => inputLiteral(field.type, text) ? undefined : l10n.t('Enter a value matching the input type.')
-		});
-		if (text === undefined) { return; }
-		inputs[key] = inputLiteral(field.type, text)!;
-	}
-	const block = moduleBlock(ref, inputs);
+	const block = moduleBlock(ref, {});
 	if (!await window.showInformationMessage(l10n.t('Insert into {0}?', pick.label), { modal: true, detail: block }, l10n.t('Insert'))) { return; }
 	const editor = await window.showTextDocument(doc, { preview: false });
 	const now = target();
