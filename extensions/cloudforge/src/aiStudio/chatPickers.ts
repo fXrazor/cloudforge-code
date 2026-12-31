@@ -105,7 +105,7 @@ export const CHOICES_HTML = `<div id="choices" class="choices" role="dialog" hid
 		</div>`;
 
 export const CHOICES_CSS = `
-.choices { position: absolute; left: -1px; bottom: calc(100% + 6px); z-index: 7; width: min(42rem, 96vw); max-height: min(460px, 66vh); display: flex; flex-direction: column; border: 1px solid var(--vscode-editorWidget-border, var(--vscode-panel-border)); border-radius: 10px; background: var(--vscode-editorWidget-background); box-shadow: 0 8px 28px var(--vscode-widget-shadow); overflow: hidden; }
+.choices { position: absolute; left: -1px; bottom: calc(100% + 6px); z-index: 7; width: min(42rem, calc(100vw - 20px)); max-height: min(460px, 66vh); display: flex; flex-direction: column; border: 1px solid var(--vscode-editorWidget-border, var(--vscode-panel-border)); border-radius: 10px; background: var(--vscode-editorWidget-background); box-shadow: 0 8px 28px var(--vscode-widget-shadow); overflow: hidden; }
 .choices-head { flex: none; display: flex; align-items: center; gap: 6px; padding: 8px 8px 7px; border-bottom: 1px solid var(--vscode-panel-border, rgba(128,128,128,.18)); }
 #choicesFind { flex: 1; min-width: 0; padding: 6px 9px; font: inherit; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid color-mix(in srgb, var(--vscode-foreground) 22%, transparent); border-radius: 7px; }
 #choicesFind:focus { outline: 1px solid var(--violet); outline-offset: 0; border-color: var(--violet); }

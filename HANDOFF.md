@@ -1,5 +1,18 @@
 # CloudForge Code OSS handoff
 
+## Full-sweep Agent Chat, narrow-sidebar layout, and PageEditor stability fixes, 31 December 2026
+
+Antigravity, branch `fXrazor/full-sweep-fixes` (worktree `E:\Orca\CloudForge-Code\wrasse`, on `3e103468452`; merged on Dale's word ahead of the Windows x64 installer build).
+
+- **Agent Chat listener leak, idle CPU, and narrow-sidebar layout (`src/aiStudio/aiStudioView.ts`, `src/aiStudio/chatPickers.ts`):**
+  - Guarded `details.comments` with `comments.dataset.bound` so streaming token updates no longer attach hundreds of duplicate `toggle` listeners to the same DOM element.
+  - Guarded the 1-second `countSeconds` timer so it performs zero `#thread` DOM queries while chat is idle with no active `[data-since]` timers.
+  - Added `overflow-wrap: anywhere` on `.msg.assistant`, scrollable horizontal overflow on `.msg.assistant table`, and `width: min(42rem, calc(100vw - 20px))` on `.choices` so wide Markdown tables, long resource IDs, and the provider-rail model picker stay clean inside narrow sidebars.
+- **PageEditor rapid-typing stability & redundant mount dispatch cleanup (`studio/src/pageEditor/PageEditor.tsx`):**
+  - Coalesced React `setState` + `onChange` sync inside `dispatchTransaction` within one microtask (keeping ProseMirror `updateState` and `written.current` synchronous, flushing synchronously on blur) so rapid typing bursts and `DOMObserver` flushes never trigger React's `Maximum update depth exceeded`.
+  - Skipped redundant initial-mount `[look]` dispatch and guarded `markAsked(editor.state, null)` with `askedPart.getState(editor.state)`.
+- **Checks:** Desktop `tsc -p extensions/cloudforge/tsconfig.json --noEmit` (0 errors), `node esbuild.mts` (0 errors), Desktop test suites (`aiStudio`, `modelPicker`, `agents`, `agentParts`, `editorTabIcons`, `directBuild`, `learning`, `learningWorkbench` all pass); Studio `corepack pnpm run check` (0 errors), full Studio `corepack pnpm test` (**1,121/1,121 pass, 0 fail**), `node build.ts --stage-media` (clean).
+
 ## Design-system CSS consistency cleanup from `lungfish` subagent audits, 31 December 2026
 
 Antigravity, branch `fXrazor/design-system-audit-cleanup` (worktree `E:\Orca\CloudForge-Code\wrasse`; merged on Dale's word, no installer built). Audited the 4 read-only design-system subagent reports from `lungfish` (`ses_d33ce9c77ffeSkjV9pere7dnLq`) and applied the genuinely valuable theme-token and typography fixes on top of `main` without altering or overriding the merged Capacities Markdown Page Editor.
