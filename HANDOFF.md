@@ -1,6 +1,15 @@
 # CloudForge Code OSS handoff
 
-## Phase 3 · Indirect uses and list indexes · resume here
+## Phase 3 · Nested local instances and Azure VM pilot
+
+Codex owns integration on codex/live-modules-m1. Desktop E:/CF-live-L1-f102cbc draft #207 from 85654d3416a through b9db0fdd8d8 and d3385a0e79d. Backend E:/CF-M1-service draft #92 from a187239 through e1cacd6 and edaeb3b. Keep desktop stack intact. No merge, desktop launch, installer, discovery or deployment.
+
+- [x] service/src/modules.rs and modules/input_uses.rs plus protocol v1 add parentRevision and forwarding evidence. Desktop protocol, serviceAdapters, webviewBridge, App, ResourceFields, LocalModuleFields and localInputs join explicitly inspected local children by path, project, source and revisions. Different calls to the same source remain distinct. Direct child arguments with literal count 1–32 expand to indexed addresses in review. Nested paths compose, require approval when shared and fail closed at the traversal budget. No changes to child source or network fetching.
+- [x] readyModules, ModuleFields and resourceGraphic cover Azure/avm-res-compute-virtualmachine/azurerm 0.23.0 at 69e0d22d9a034a34e3f33fd535c31b2a76ffae1e. Verified variables.tf, locals.networking.tf, main.networking.tf and main.disks.tf from GitHub. Existing literal network_interfaces maps use SchemaField for one named NIC/IP private_ip_subnet_resource_id. Review warns about inherited parent subscription. VM and NIC use bundled icons. Manual overrides win. Public IP creation defaults false and managed data disks default to an empty map. The test leaves both omitted. No changes to normal controls or live save code.
+- [x] Lightweight checks ran sequentially. 66 tests in readyModules, localInputs, serviceAdapters, boundFieldRestore, fieldHelp, fieldIssues, formTiers, formBuildTerraform and terraformExpression. 48 live checks in editorMirror, liveProjection, autoSaveQueue, canvasUndoKey, sourceConflicts and m7IntegratedReconciliation. Syntax transform, isolated React rendering and staged edit checks passed. Offline single-job Rust harness E:/CFStage/phase3-input-uses passed 8 checks including parsing the Studio-generated caller through extracted literal handling and comparing the full map and pin. Protocol fixtures and diff checks passed.
+- [ ] Next on a build host run full type checks and paired service tests. Verify actual file save, reopen, Cancel, Undo and Redo in both form sizes against child hashes and a real Azure caller. Recheck lost access and stale inspections. Tests here use generated Terraform and synthetic rehydration, no runtime or plan proof. Dynamic counts, for_each, repeated roots, unresolved children, expression-backed NIC maps and Git inspection remain outside the editable pilot. No automatic dependency changes.
+
+## Phase 3 · Indirect uses and list indexes · prior checkpoint
 
 Codex owns integration on codex/live-modules-m1. Desktop E:/CF-live-L1-f102cbc #207 from 855aed261df, code 2b87e781350 and c6d190d74aa. Backend E:/CF-M1-service #92 from 903cbe6, code 7b1f8e9. Keep drafts stacked on #203 and #192. No merge, installer, public discovery, deployment or desktop launch.
 
