@@ -3,12 +3,15 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 import { architectureState } from '../../../src/documents/canvasPages.ts';
-import { useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { AlignLeft, ArrowUpRight, Boxes, Calendar, ChevronRight, CircleDot, Hash, Link2, ListOrdered, Plus, SquareCheck, X } from 'lucide-react';
 import type { PageSummary } from '../../../src/documents/pageLibrary.ts';
 import { listOf, propertyOf, type PageProperty, type PropertyValue } from '../../../src/documents/pageModel.ts';
 import { definitionOf, propertyDefinitions, typeOf, type PropertyKind } from '../../../src/documents/pageTypes.ts';
 import { linkedName, valueText } from '../../../src/documents/pageViews.ts';
+import { DatePicker, parseYmd } from '../pageEditor/DatePicker.tsx';
+import { isoDate } from '../pageEditor/pagePlugins.ts';
 import { changeLook, post, useShown } from './host.ts';
 
 const icons: Record<PropertyKind, ReactNode> = { text: <AlignLeft/>, number: <Hash/>, check: <SquareCheck/>, date: <Calendar/>, choice: <CircleDot/>, list: <ListOrdered/>, page: <Link2/>, pages: <Link2/>, resource: <Boxes/> };
@@ -21,7 +24,9 @@ export function PropertyField({ name, value, type, path, save, compact, locked }
 	const keys = (event: React.KeyboardEvent<HTMLInputElement>) => { if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur(); } else if (event.key === 'Escape') { event.currentTarget.value = event.currentTarget.defaultValue; event.currentTarget.blur(); event.stopPropagation(); } };
 	switch (kind) {
 		case 'check': return <input type="checkbox" aria-label={label} checked={value === true} disabled={locked} onChange={event => save(event.target.checked)}/>;
-		case 'date': return <input key={text} type="date" aria-label={label} defaultValue={text.slice(0, 10)} disabled={locked} className={text ? undefined : 'is-empty'} onKeyDown={keys} onBlur={event => { const next = event.target.value; if (next !== text.slice(0, 10)) { save(next || undefined); } }}/>;
+		case 'date': return compact
+			? <input key={text} type="date" aria-label={label} defaultValue={text.slice(0, 10)} disabled={locked} className={text ? undefined : 'is-empty'} onKeyDown={keys} onBlur={event => { const next = event.target.value; if (next !== text.slice(0, 10)) { save(next || undefined); } }}/>
+			: <PropertyDate label={label} value={text.slice(0, 10)} locked={locked} save={next => save(next || undefined)}/>;
 		case 'choice': { const held = choices?.find(choice => choice.toLowerCase() === text.toLowerCase()) ?? text; return <select aria-label={label} value={held} disabled={locked} data-value={held.toLowerCase()} onChange={event => save(event.target.value || undefined)}><option value=""></option>{!!held && !choices?.includes(held) && <option value={held}>{held}</option>}{choices?.map(choice => <option key={choice} value={choice}>{choice}</option>)}</select>; }
 		case 'number': return <input key={text} type="number" step="any" aria-label={label} defaultValue={text} disabled={locked} onKeyDown={keys} onBlur={event => { const next = event.target.value; if (next !== text) { save(next === '' ? undefined : Number(next)); } }}/>;
 		case 'list': case 'pages': case 'page': return <Chips kind={kind} label={label} items={listOf(value).map(item => kind === 'list' ? item : linkedName(item))} mark={name.toLowerCase() === 'architecture' ? item => ({ deleted: 'architecture deleted', gone: 'not in this project' } as Partial<Record<string, string>>)[architectureState(item, architectures)] : undefined} suggestions={name.toLowerCase() === 'architecture' ? architectures.here : kind === 'list' ? known(pages, name) : pages.map(page => page.title)} path={path} compact={compact} locked={locked} save={items => save(!items.length ? undefined : kind === 'page' ? `[[${items.at(-1)}]]` : kind === 'pages' ? items.map(item => `[[${item}]]`) : items)}/>;
@@ -31,6 +36,46 @@ export function PropertyField({ name, value, type, path, save, compact, locked }
 }
 /** Values other pages have for the same property, to pick from. */
 const known = (pages: readonly PageSummary[], name: string): string[] => name.toLowerCase() === 'tags' ? [...new Set(pages.flatMap(page => page.tags))].sort().slice(0, 200) : [...new Set(pages.flatMap(page => listOf(propertyOf(page, name.toLowerCase()))))].sort().slice(0, 200);
+
+function PropertyDate({ label, value, locked, save }: { label: string; value: string; locked?: boolean; save: (ymd: string) => void }) {
+	const [open, setOpen] = useState<{ left: number; top: number } | null>(null);
+	const button = useRef<HTMLButtonElement>(null);
+	const parsed = parseYmd(value);
+	const shown = parsed ? isoDate(parsed.year, parsed.month, parsed.day) : '';
+
+	useEffect(() => {
+		if (!open) { return undefined; }
+		const outside = (event: PointerEvent) => { if (!(event.target as HTMLElement).closest('.page-date, .property-date-btn')) { setOpen(null); } };
+		document.addEventListener('pointerdown', outside);
+		return () => document.removeEventListener('pointerdown', outside);
+	}, [open]);
+
+	const toggle = () => {
+		if (locked) { return; }
+		if (open) { setOpen(null); return; }
+		const rect = button.current!.getBoundingClientRect();
+		const width = 456; const height = 340;
+		const left = Math.max(12, Math.min(rect.left, window.innerWidth - width - 12));
+		const top = rect.bottom + height + 12 < window.innerHeight ? rect.bottom + 6 : Math.max(12, rect.top - height - 6);
+		setOpen({ left, top });
+	};
+
+	return <>
+		<button ref={button} type="button" className={'property-date-btn' + (shown ? '' : ' is-empty')} aria-label={label} aria-haspopup="dialog" aria-expanded={!!open} disabled={locked} onClick={toggle}>
+			{shown || 'Empty'}
+		</button>
+		{open && createPortal(<DatePicker
+			initial={parsed}
+			allowRange={false}
+			allowTime={false}
+			allowClear={!!shown}
+			style={{ position: 'fixed', left: open.left, top: open.top, zIndex: 40 }}
+			onConfirm={result => { setOpen(null); save(result.ymd); }}
+			onClear={() => { setOpen(null); save(''); }}
+			onCancel={() => setOpen(null)}
+		/>, document.body)}
+	</>;
+}
 
 function Chips({ mark, kind, label, items, suggestions, save, path, compact, locked }: { /** What is wrong with an item. */ mark?: (item: string) => string | undefined; kind: 'list' | 'page' | 'pages'; label: string; items: readonly string[]; suggestions: readonly string[]; save: (items: string[]) => void; path: string; compact?: boolean; locked?: boolean }) {
 	const id = useId(); const [text, setText] = useState(''); const { find } = useShown(); const linked = kind !== 'list';

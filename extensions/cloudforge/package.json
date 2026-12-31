@@ -1413,6 +1413,24 @@
 				"icon": "$(chat-sparkle)"
 			},
 			{
+				"command": "cloudforge.learning.open",
+				"title": "%command.learning.open%",
+				"category": "%displayName%",
+				"icon": "$(mortar-board)"
+			},
+			{
+				"command": "cloudforge.learning.importPdf",
+				"title": "%command.learning.importPdf%",
+				"category": "%displayName%",
+				"icon": "$(file-pdf)"
+			},
+			{
+				"command": "cloudforge.learning.pasteQuestion",
+				"title": "%command.learning.pasteQuestion%",
+				"category": "%displayName%",
+				"icon": "$(clippy)"
+			},
+			{
 				"command": "cloudforge.aiStudio.newChat",
 				"title": "%command.aiStudio.newChat%",
 				"category": "%displayName%",
@@ -2007,6 +2025,14 @@
 					"id": "cloudforge.aiStudio",
 					"name": "%view.aiStudio%",
 					"icon": "resources/agent/agent-mark.svg"
+				}
+			],
+			"cloudforge-learning": [
+				{
+					"type": "webview",
+					"id": "cloudforge.learning.sidebar",
+					"name": "%view.learning%",
+					"icon": "resources/learning/learning-mark.svg"
 				}
 			],
 			"cloudforge-page": [
@@ -3480,6 +3506,11 @@
 					"id": "cloudforge-agent",
 					"title": "%viewContainer.agent%",
 					"icon": "resources/agent/agent-mark.svg"
+				},
+				{
+					"id": "cloudforge-learning",
+					"title": "%viewContainer.learning%",
+					"icon": "resources/learning/learning-mark.svg"
 				},
 				{
 					"id": "cloudforge-restore",

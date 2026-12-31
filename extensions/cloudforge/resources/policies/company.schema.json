@@ -7,6 +7,17 @@
 			"type": "object",
 			"additionalProperties": true,
 			"properties": {
+				"enforcement": {
+					"type": "string",
+					"enum": ["mandatory", "advisory", "remediate", "disabled"],
+					"default": "mandatory",
+					"description": "Default policy enforcement level: mandatory blocks deployments, advisory warns only, remediate auto-fixes supported issues during builds, disabled turns off starter rules."
+				},
+				"enforce_on_build": {
+					"type": "boolean",
+					"default": false,
+					"description": "When true, agent builds are blocked if mandatory company or synced cloud rules fail."
+				},
 				"allowed_regions": {
 					"type": "array",
 					"items": { "type": "string" },
@@ -18,6 +29,12 @@
 					"items": { "type": "string" },
 					"description": "Tags (labels in Google Cloud) that every resource needs, for example \"owner\". Empty: none.",
 					"examples": [["owner", "environment"]]
+				},
+				"default_tags": {
+					"type": "object",
+					"additionalProperties": { "type": "string" },
+					"description": "Default tag values applied automatically when enforcement is set to \"remediate\" and a required tag is missing.",
+					"examples": [{ "owner": "platform-team", "environment": "dev" }]
 				},
 				"allowed_vm_sizes": {
 					"type": "array",
@@ -32,6 +49,14 @@
 				"no_remote_access_from_internet": {
 					"type": "boolean",
 					"description": "Stop firewall rules that open SSH (22) or Remote Desktop (3389) to the whole internet."
+				},
+				"rule_levels": {
+					"type": "object",
+					"additionalProperties": {
+						"type": "string",
+						"enum": ["mandatory", "advisory", "remediate", "disabled"]
+					},
+					"description": "Per-rule enforcement overrides keyed by rule or file name (for example \"no_public_storage\": \"remediate\")."
 				},
 				"never_delete": {
 					"type": "array",

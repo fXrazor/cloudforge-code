@@ -770,8 +770,8 @@ export function Studio() {
 		const op = lastHistoryOpRef.current;
 		lastHistoryOpRef.current = '';
 		if (prev.arch === architecture || prev.archId !== archId || prev.drawing !== drawing) { return; }
-		// Never treat Undo, Redo or history jumps as a fresh add.
-		if (op === 'undo' || op === 'redo' || op === 'jumpTo' || op === 'reset' || history.past.length < prev.past) { return; }
+		// Never treat Undo, Redo, history jumps, or full state replaces (Restore Center / Undo) as a fresh add.
+		if (op === 'undo' || op === 'redo' || op === 'jumpTo' || op === 'reset' || op === 'replace' || history.past.length < prev.past) { return; }
 		const added = detectAddedIds(prev.arch, architecture);
 		if (!added.length) { return; }
 		setAddedPulse({ ids: added, token: ++pulseSeq.current });
@@ -1121,7 +1121,7 @@ export function Studio() {
 					}
 					setHostBaseline(projected.architecture);
 					hostBaselineRef.current = projected.architecture;
-					if (sameArch && (idMap.size > 0 || Object.keys(projected.idRemap).length > 0)) {
+					if (sameArch) {
 						const validIds = new Set([
 							...projected.architecture.resources.map(r => r.id),
 							...projected.architecture.items.map(i => i.id),
@@ -1136,17 +1136,16 @@ export function Studio() {
 							}
 							return next;
 						});
-					} else if (!sameArch && incoming.viewState?.selectedId && projected.architecture.resources.some(r => r.id === incoming.viewState?.selectedId)) {
+					} else if (incoming.viewState?.selectedId && projected.architecture.resources.some(r => r.id === incoming.viewState?.selectedId)) {
 						setSelectedId(incoming.viewState.selectedId);
 						if (incoming.viewState.focusedWorkspaceOpen) {
 							setWorkspaceResourceId(incoming.viewState.selectedId);
 							setWorkspaceOpen(true);
 						}
 					} else {
-						// A resource saved for the first time continues under the service's node id.
 						setSelectedIds(current => current.map(id => projected.idRemap[id] ?? id));
+						setWorkspaceResourceId(current => projected.idRemap[current] ?? current);
 					}
-					setWorkspaceResourceId(current => projected.idRemap[current] ?? current);
 					if (incoming.notice?.message) {
 						setMessage(incoming.notice.message);
 					} else if (!saved) {

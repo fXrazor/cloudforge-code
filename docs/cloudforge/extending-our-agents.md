@@ -37,7 +37,8 @@ An agent only uses what it is told about, and the next agent session only knows 
 1. The description of the tool in the service (`service/src/mcp_server.rs`), and its guide (`render_guide_markdown`) when the way of working changes. Every model reads these. A new canvas ability belongs in the abilities map, so that `cloudforge_live_canvas` with op "how" finds it; `node scripts/canvas-abilities.ts <file>` in `studio` writes `canvas-abilities.json` of cloudforge-agent. Agents in the Agents window start with `INSTRUCTIONS` only: keep it under 2 KB, with what matters first.
 2. The skill it belongs to in cloudforge-agent `packages/cloudforge-plugin/skills/`: `cloudforge-mcp-workflow` for building, `cloudforge-live-editing` for work on one canvas, `cloudforge-visual-layout` for how it should look.
 3. [agent-and-quiz-studio.md](agent-and-quiz-studio.md): where it is, why, and what it measured.
-4. The top of `HANDOFF.md`: state, branch and what was not tried.
+4. When templates, provider schemas, or reviewed modules change, refresh the bundled local search vectors in `cloudforge-backend/service`: `cargo test --lib -j 2 knowledge::recall::tests::write_the_vectors -- --ignored --nocapture` and `cargo test --lib -j 2 knowledge::catalogue::tests::write_the_directions -- --ignored --nocapture`, and keep `service/src/knowledge/normalize.rs` shorthands in sync with any new common acronyms.
+5. The top of `HANDOFF.md`: state, branch and what was not tried.
 
 Try it with a small free model as well. What a large model guesses right, a small one has to be told.
 

@@ -5,7 +5,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { AlignCenter, AlignLeft, AlignRight, ArrowDown, ArrowDownAZ, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUp, ArrowUpAZ, ArrowUpToLine, Baseline, Calendar, CodeXml, Columns2, Columns3, Columns4, Copy, CopyPlus, Database, Eraser, ExternalLink, FileText, GitFork, GripVertical, Group, Hash, Heading, Highlighter, Info, Link, List, Minus, MousePointer2, MoveVertical, Palette, Plus, Redo, Rows3, Sigma, Smile, Sparkles, SquareDashed, SquareStack, Table, Tag, Trash2, Type, Ungroup } from 'lucide-react';
+import { AlignCenter, AlignLeft, AlignRight, ArrowDown, ArrowDownAZ, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUp, ArrowUpAZ, ArrowUpToLine, Baseline, Calendar, CodeXml, Columns2, Columns3, Columns4, Copy, CopyPlus, Database, Eraser, ExternalLink, FileText, GitFork, GripHorizontal, GripVertical, Group, Hash, Heading, Highlighter, Info, Link, List, ListTree, Minus, MousePointer2, MoveVertical, Palette, Plus, Redo, Rows3, Sigma, Smile, Sparkles, SquareDashed, SquareStack, Table, Tag, Trash2, Type, Ungroup, X } from 'lucide-react';
 import type { MarkType } from 'prosemirror-model';
 import { EditorState, TextSelection, type Transaction } from 'prosemirror-state';
 import { CellSelection, isInTable } from 'prosemirror-tables';
@@ -15,6 +15,7 @@ import { colourName, keepPaint, markColours, type Paint } from '../pageColours.t
 import type { PageElement } from '../pageLinks.ts';
 import { sampleTables } from '../schemaText.ts';
 import { AskPage } from './AskPage.tsx';
+import { DatePicker } from './DatePicker.tsx';
 import { askedNow, markAsked, pageAround, pagePart, withAnswer, type PagePart } from './pageHelp.ts';
 import type { PageHelp } from '../pageAsker.ts';
 import { chooseBlocks, chooseLine, chooseNothing, chosenPos, colourHere, countText, emojiBlocks, groupAt, groupBlocks, hasLook, indent, keepChosen, nextLine, outdent, paintText, stretchChoice, toggleLook, ungroup } from './blockChoice.ts';
@@ -24,13 +25,13 @@ import { fit, Menu, roomOf, turns, type Branch, type Item, type Pick, type Place
 import { asPage, linkInstead, tagBlocks, tagName, tagsIn } from './pageMoves.ts';
 import { emoji, findEmoji } from './emoji.ts';
 import { addColumn, addLine, caretLine, colourLine, columnsAt, deleteLine, dropLine, dropUnder, duplicateLine, kindOfLine, lineAt, lineUnder, moveCaretLine, moveLine, newColumns, setWidths, stackColumns, turnLine, type Line } from './pageLines.ts';
-import { blockAt, clearLook, copiedText, deleteBlocks, duplicateBlocks, insertBlocks, insertFormula, lineMarkdown, linkAt, linkLooks, type LinkLook, menuWord, pagePlugins, pageViews, pastedText, selectedBlocks, setLink, shiftBlocks, tableAt, turnBlocks, turnInto, type BlockKind } from './pagePlugins.ts';
+import { blockAt, buildTocTree, clearLook, copiedText, deleteBlocks, duplicateBlocks, headingNodes, insertBlocks, insertFormula, lineMarkdown, linkAt, linkLooks, type LinkLook, menuWord, pagePlugins, pageViews, pastedText, selectedBlocks, setLink, shiftBlocks, tableAt, type TocItem, turnBlocks, turnInto, type BlockKind } from './pagePlugins.ts';
 import { pageDocument, pageMarkdown, pageNodes, pageSchema } from './pageSchema.ts';
 import { newBoard, newTable, tableCsv, tableTransaction, type TableEdit } from './tableEdits.ts';
 
 const { marks, nodes } = pageSchema;
 interface Choice { key: string; label: string; hint?: string; group: string; icon: ReactNode; words?: string; run: () => void }
-type Open = { kind: 'ask'; part: PagePart; at: Place } | { kind: 'block'; at: Place } | { kind: 'line'; axis: 'row' | 'column'; pos: number; at: Place; index: number } | { kind: 'tool'; menu: StripMenu; at: Place; up: boolean } | { kind: 'dock'; menu: DockMenu; at: Place } | { kind: 'link'; from: number; to: number; href: string };
+type Open = { kind: 'ask'; part: PagePart; at: Place } | { kind: 'block'; at: Place } | { kind: 'line'; axis: 'row' | 'column'; pos: number; at: Place; index: number } | { kind: 'tool'; menu: StripMenu; at: Place; up: boolean } | { kind: 'dock'; menu: DockMenu; at: Place } | { kind: 'link'; from: number; to: number; href: string } | { kind: 'date'; at: Place } | { kind: 'toc'; at: Place };
 
 const isoDay = (days: number) => { const day = new Date(); day.setDate(day.getDate() + days); return day.toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' }); };
 
@@ -107,13 +108,40 @@ export default function PageEditor({ value, onChange, limit, elements, onOpenEle
 	const choose = (make: () => Transaction | undefined) => () => { const editor = view.current!; const at = menuWord(editor.state); if (at) { editor.dispatch(editor.state.tr.delete(at.from, at.to)); } run(make()); };
 	const turnTo = (line: Line | undefined, kind: BlockKind) => line && turnLine(now(), line.pos, kind, turnInto);
 	const say = (text: string) => choose(() => now().tr.insertText(text).scrollIntoView());
+	const openDatePicker = () => {
+		const editor = view.current; if (!editor) { return; }
+		const atWord = menuWord(editor.state); if (atWord) { editor.dispatch(editor.state.tr.delete(atWord.from, atWord.to)); }
+		const spot = caret(editor.state.selection.from);
+		setOpen({ kind: 'date', at: { x: spot.x, y: spot.y + 6 } });
+	};
+	const insertDateText = (text: string) => {
+		setOpen(null);
+		const editor = view.current; if (!editor) { return; }
+		const atWord = menuWord(editor.state); const tr = atWord ? editor.state.tr.delete(atWord.from, atWord.to) : editor.state.tr;
+		editor.dispatch(tr.insertText(text).scrollIntoView()); editor.focus();
+	};
+	const openToc = () => {
+		const editor = view.current; if (!editor) { return; }
+		const atWord = menuWord(editor.state); if (atWord) { editor.dispatch(editor.state.tr.delete(atWord.from, atWord.to)); }
+		const spot = caret(editor.state.selection.from); setOpen({ kind: 'toc', at: { x: spot.x, y: spot.y + 6 } });
+	};
+	const jumpToHeading = (pos: number) => {
+		setOpen(null); const editor = view.current; if (!editor) { return; }
+		const clamped = Math.min(pos + 1, editor.state.doc.content.size);
+		editor.dispatch(editor.state.tr.setSelection(TextSelection.near(editor.state.doc.resolve(clamped))).scrollIntoView());
+		const dom = editor.nodeDOM(pos); if (dom instanceof HTMLElement) { dom.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+		editor.focus();
+	};
+	const renderToc = (items: readonly TocItem[]): ReactNode => <ul>{items.map(item => <li key={item.pos} className={'toc-level-' + item.level}><button type="button" onClick={() => jumpToHeading(item.pos)}>{item.text || 'Untitled'}</button>{item.children.length > 0 && renderToc(item.children)}</li>)}</ul>;
 	const slash = (): Choice[] => {
 		// On an empty line the line itself changes; in the middle of other text a new block goes below it.
 		const fresh = (kind: BlockKind) => () => { choose(() => undefined)(); const line = caretLine(now()); if (line?.node.type === nodes.list_item && !line.node.textContent) { run(turnTo(line, kind)); return; } run(insertBlocks(now(), [nodes.paragraph.create()])); if (kind !== 'text') { run(turnTo(caretLine(now()), kind)); } };
 		const made = (content: () => ReturnType<typeof pageNodes>) => choose(() => insertBlocks(now(), content())); const table = inTable;
 		const dates: Choice[] = [['Today', 0], ['Tomorrow', 1], ['Yesterday', -1]].map(([name, days]) => ({ key: name as string, label: name as string, hint: isoDay(days as number), group: 'Date', icon: <Calendar/>, words: 'date day', run: say(isoDay(days as number)) }));
 		dates.push({ key: 'now', label: 'Now', hint: new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }), group: 'Date', icon: <Calendar/>, words: 'time', run: say(new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })) });
+		dates.push({ key: 'pick-date', label: 'Choose a date…', group: 'Date', icon: <Calendar/>, words: 'calendar pick date month day', run: openDatePicker });
 		const link: Choice = { key: 'element', label: elements.some(item => item.group === 'Pages') ? 'Link a page or resource' : 'Link an element', hint: '@', group: 'Insert', icon: <MousePointer2/>, words: 'mention reference resource linked', run: say('@') };
+		const tocChoice: Choice[] = headingNodes(now().doc).length > 0 ? [{ key: 'toc', label: 'Jump to heading…', group: 'Page', icon: <ListTree/>, words: 'toc outline contents headings navigate', run: openToc }] : [];
 		const ask: Choice[] = help ? [{ key: 'ask', label: 'Ask AI', hint: 'Ctrl+J', group: 'AI', icon: <Sparkles/>, words: 'ai write generate summarise continue', run: () => { choose(() => undefined)(); startAsk(pagePart(now())); } }] : [];
 		const formula: Choice = { key: 'formula', label: 'Formula in this line', hint: 'Ctrl+Shift+M', group: 'Insert', icon: <Sigma/>, words: 'math equation tex latex inline', run: choose(() => insertFormula(now())) };
 		const paint = (paint: Paint) => choose(() => { keepPaint(paint); const line = caretLine(now()); return line && now().selection.$from.parent.content.size ? colourLine(now(), line, paint.on === 'text' ? marks.colour : marks.highlight, paint.colour) : paintText(now(), paint); });
@@ -128,7 +156,7 @@ export default function PageEditor({ value, onChange, limit, elements, onOpenEle
 			{ key: 'table', label: 'Table', group: 'Insert', icon: <Table/>, words: 'grid rows columns', run: made(() => [newTable()]) }, { key: 'board', label: 'Board', hint: 'cards by status', group: 'Insert', icon: <Columns3/>, words: 'kanban database cards', run: made(() => [newBoard()]) },
 			{ key: 'rule', label: 'Divider', hint: '---', group: 'Insert', icon: <Minus/>, words: 'line rule', run: made(() => [nodes.horizontal_rule.create()]) }, link, ...shown, formula, drawing('math', 'Formula block', '\\text{cost} = \\text{hours} \\times \\text{rate}', <Sigma/>, 'equation tex latex'), drawing('mermaid', 'Diagram', 'flowchart LR\n  user[User] --> app[App]\n  app --> db[(Database)]', <GitFork/>, 'mermaid flowchart sequence gantt chart'), drawing('dbml', 'Database diagram (ERD)', sampleTables, <Database/>, 'erd entity relationship tables schema sql dbml mermaid'),
 			...(inColumns ? [] : [2, 3, 4].map((count): Choice => ({ key: 'columns-' + count, label: count + ' columns', group: 'Insert', icon: count === 2 ? <Columns2/> : count === 3 ? <Columns3/> : <Columns4/>, words: 'layout beside side grid', run: made(() => [newColumns(count)]) }))), ...dates, ...paints,
-			...templates.map((item): Choice => ({ key: 'page-' + item.label, label: item.label, group: 'Page', icon: <FileText/>, words: 'template', run: made(() => pageNodes(item.body)) })),
+			...tocChoice, ...templates.map((item): Choice => ({ key: 'page-' + item.label, label: item.label, group: 'Page', icon: <FileText/>, words: 'template', run: made(() => pageNodes(item.body)) })),
 			{ key: 'up', label: 'Move up', hint: 'Ctrl+Shift+↑', group: 'Block', icon: <ArrowUp/>, run: step(-1) }, { key: 'down', label: 'Move down', hint: 'Ctrl+Shift+↓', group: 'Block', icon: <ArrowDown/>, run: step(1) },
 			{ key: 'copy', label: 'Duplicate', hint: 'Ctrl+D', group: 'Block', icon: <CopyPlus/>, words: 'copy', run: choose(() => { const line = caretLine(now()); return line && duplicateLine(now(), line.pos); }) }, { key: 'delete', label: 'Delete', group: 'Block', icon: <Trash2/>, words: 'remove', run: choose(() => { const line = caretLine(now()); return line && deleteLine(now(), line.pos); }) }
 		];
@@ -301,7 +329,21 @@ export default function PageEditor({ value, onChange, limit, elements, onOpenEle
 	const middle = selection && spot ? caret(selection.to).above === spot.above ? (caret(selection.to).x + spot.x) / 2 : (() => { const box = (view.current!.domAtPos(selection.from).node.parentElement?.closest('p, h3, h4, h5, h6, td, th, li') ?? view.current!.dom).getBoundingClientRect(); return local(box.left + box.width / 2, 0).x; })() : undefined;
 	const above = !!spot && !!place.current && local(0, roomOf(place.current)?.top ?? 0).y < spot.above - 50;
 
-	return <div className={'page-editor page-float' + (held ? ' is-choosing' : '')} ref={place} onKeyDown={event => { if (event.defaultPrevented) { event.stopPropagation(); } }} onPointerMove={hover} onPointerLeave={() => { if (!open) { setOver(null); setCell(null); } }} onMouseDown={event => { if (open && !(event.target as HTMLElement).closest('.page-menu, .page-strip, .page-ask') && !(open.kind === 'ask' && askHeld.current) && !(event.target as HTMLElement).closest('.page-dock')) { setOpen(null); } }}>
+	// Escape closes the outline popover (DatePicker handles its own Escape cleanly).
+	useEffect(() => { if (open?.kind !== 'toc') { return undefined; } const down = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setOpen(null); view.current?.focus(); } }; window.addEventListener('keydown', down, true); return () => window.removeEventListener('keydown', down, true); }, [open?.kind]);
+
+	const activeTable = state && focused && inTable && open?.kind !== 'ask' && open?.kind !== 'date' && open?.kind !== 'toc' ? tableAt(state) : undefined;
+	const activeTableSpot = (() => {
+		if (!activeTable || !view.current || !place.current) { return null; }
+		const dom = view.current.nodeDOM(activeTable.pos);
+		const tableEl = dom instanceof HTMLElement ? dom.querySelector('table') : null;
+		if (!tableEl || tableEl.hidden) { return null; }
+		const box = tableEl.getBoundingClientRect();
+		const at = local(box.left, box.top);
+		return { x: at.x, y: Math.max(4, at.y - 44) };
+	})();
+
+	return <div className={'page-editor page-float' + (held ? ' is-choosing' : '')} ref={place} onKeyDown={event => { if (event.defaultPrevented) { event.stopPropagation(); } }} onPointerMove={hover} onPointerLeave={() => { if (!open) { setOver(null); setCell(null); } }} onMouseDown={event => { if (open && !(event.target as HTMLElement).closest('.page-menu, .page-strip, .page-ask, .page-date, .page-toc, .page-table-bar') && !(open.kind === 'ask' && askHeld.current) && !(event.target as HTMLElement).closest('.page-dock')) { setOpen(null); } }}>
 		<div ref={host} onClick={event => { if (event.target === event.currentTarget) { view.current?.focus(); } }}/>
 		{over && state && over.pos < state.doc.content.size && <div className={'page-handle' + (over.inner ? ' is-inner' : '')} style={{ top: over.top, left: over.left, /* The handle holds the pointer for the whole drag. */ opacity: drop ? 0 : undefined }}>
 			<button type="button" tabIndex={-1} aria-label="Add a block below" title="Add a line below. Alt+click adds it above" onMouseDown={event => event.preventDefault()} onClick={event => run(addLine(now(), over.pos, event.altKey, '/'))}><Plus size={14}/></button>
@@ -312,12 +354,32 @@ export default function PageEditor({ value, onChange, limit, elements, onOpenEle
 			const grip = (axis: 'row' | 'column') => (event: React.PointerEvent) => { const { pos } = cell; const index = axis === 'row' ? cell.row : cell.column; const at = axis === 'row' ? { x: side.x, y: side.y + 26 } : { x: top.x, y: top.y + 6 };
 				drag(event, () => undefined, (next, moved) => { if (!moved) { setOpen({ kind: 'line', axis, pos, index, at }); return; } const over = document.elementFromPoint(axis === 'row' ? cell.table.left + 12 : next.clientX, axis === 'row' ? next.clientY : cell.table.top + 8)?.closest<HTMLTableCellElement>('td, th'); if (!over) { return; } const to = axis === 'row' ? (over.parentElement as HTMLTableRowElement).rowIndex : over.cellIndex; if (to !== index) { edit(pos, { do: 'move', axis, at: index, to }, axis === 'row' ? { row: to, column: cell.column } : { row: cell.row, column: to }); } }); };
 			return <>
-				<button type="button" tabIndex={-1} className="page-grip is-column" aria-label={'Column ' + (cell.column + 1)} title="Drag to move, click for more" style={{ left: top.x, top: top.y - 9, width: cell.columnBox.width }} onPointerDown={grip('column')}/><button type="button" tabIndex={-1} className="page-grip is-row" aria-label={'Row ' + (cell.row + 1)} title="Drag to move, click for more" style={{ left: side.x - 9, top: side.y, height: cell.rowBox.height }} onPointerDown={grip('row')}/>
-				<button type="button" tabIndex={-1} className="page-grip is-add" aria-label="Add a column" title="Add a column" style={{ left: end.x + 2, top: top.y, width: 14, height: cell.table.height }} onMouseDown={event => event.preventDefault()} onClick={() => { const wide = now().doc.nodeAt(cell.pos)!.firstChild!.childCount; edit(cell.pos, { do: 'insert', axis: 'column', at: wide }, { row: 0, column: wide }); }}><Plus size={11}/></button>
-				<button type="button" tabIndex={-1} className="page-grip is-add" aria-label="Add a row" title="Add a row" style={{ left: side.x, top: end.y + 2, width: cell.table.width, height: 14 }} onMouseDown={event => event.preventDefault()} onClick={() => { const rows = now().doc.nodeAt(cell.pos)!.childCount; edit(cell.pos, { do: 'insert', axis: 'row', at: rows }, { row: rows, column: 0 }); }}><Plus size={11}/></button>
+				<button type="button" tabIndex={-1} className="page-grip is-column" aria-label={'Column ' + (cell.column + 1)} title="Drag to reorder column, click for column options" style={{ left: top.x + cell.columnBox.width / 2 - 14, top: top.y - 11 }} onPointerDown={grip('column')}><GripHorizontal size={12}/></button>
+				<button type="button" tabIndex={-1} className="page-grip is-row" aria-label={'Row ' + (cell.row + 1)} title="Drag to reorder row, click for row options" style={{ left: side.x - 11, top: side.y + cell.rowBox.height / 2 - 14 }} onPointerDown={grip('row')}><GripVertical size={12}/></button>
+				<button type="button" tabIndex={-1} className="page-grip is-add is-add-col" aria-label="Add a column" title="Add a column" style={{ left: end.x + 4, top: top.y, height: cell.table.height }} onMouseDown={event => event.preventDefault()} onClick={() => { const wide = now().doc.nodeAt(cell.pos)!.firstChild!.childCount; edit(cell.pos, { do: 'insert', axis: 'column', at: wide }, { row: 0, column: wide }); }}><Plus size={12}/></button>
+				<button type="button" tabIndex={-1} className="page-grip is-add is-add-row" aria-label="Add a row" title="Add a row" style={{ left: side.x, top: end.y + 4, width: cell.table.width }} onMouseDown={event => event.preventDefault()} onClick={() => { const rows = now().doc.nodeAt(cell.pos)!.childCount; edit(cell.pos, { do: 'insert', axis: 'row', at: rows }, { row: rows, column: 0 }); }}><Plus size={12}/><span>Add row</span></button>
 			</>; })()}
 
-		{spot && (open?.kind !== 'block' && open?.kind !== 'line' && open?.kind !== 'dock') && <div className={'page-strip' + (middle === undefined || open?.kind === 'link' ? '' : ' is-middle')} role="toolbar" aria-label="Text" style={{ left: open?.kind === 'link' ? spot.x : middle ?? spot.x, ...(above ? { bottom: `calc(100% - ${spot.above - 6}px)` } : { top: (selection ? caret(selection.to).y : spot.y) + 8 }) }} ref={fit} onMouseDown={event => { if (!(event.target as HTMLElement).closest('input')) { event.preventDefault(); } }}>
+		{activeTable && activeTableSpot && (() => {
+			const { pos, node: tableNode, row, column } = activeTable;
+			const colAlign = (tableNode.firstChild?.maybeChild(column)?.attrs.align as Align | undefined) ?? 'left';
+			const colHeading = tableNode.firstChild?.maybeChild(column)?.textContent.trim();
+			const rows = tableNode.childCount; const cols = tableNode.firstChild?.childCount ?? 0;
+			return <div className="page-table-bar" role="toolbar" aria-label="Table controls" style={{ left: activeTableSpot.x, top: activeTableSpot.y }} ref={fit} onMouseDown={event => event.preventDefault()}>
+				<button type="button" title="Insert row below (Ctrl+Enter)" onClick={() => edit(pos, { do: 'insert', axis: 'row', at: row + 1 }, { row: row + 1, column })}><Plus size={13}/><span>Row</span></button>
+				<button type="button" title="Insert column right (Ctrl+Shift+Enter)" onClick={() => edit(pos, { do: 'insert', axis: 'column', at: column + 1 }, { row, column: column + 1 })}><Plus size={13}/><span>Col</span></button>
+				<i/>
+				{([['left', 'Align left', <AlignLeft size={13}/>], ['center', 'Align centre', <AlignCenter size={13}/>], ['right', 'Align right', <AlignRight size={13}/>]] as const).map(([side, label, icon]) => <button key={side} type="button" aria-label={label} title={label} aria-pressed={colAlign === side} onClick={() => edit(pos, { do: 'align', at: column, align: side === 'left' ? null : side }, { row, column })}>{icon}</button>)}
+				<button type="button" aria-label="Sort column A to Z" title="Sort column A to Z" onClick={() => edit(pos, { do: 'sort', at: column, down: false }, { row, column })}><ArrowDownAZ size={13}/></button>
+				<button type="button" aria-label="Show as Kanban board" title={colHeading ? `Show as board by "${colHeading}"` : 'Name this column header to show as a board'} disabled={!colHeading} onClick={() => edit(pos, { do: 'board', at: column })}><Columns3 size={13}/></button>
+				<i/>
+				<button type="button" title="Row options (move, duplicate, colour, delete)" onClick={event => { const b = event.currentTarget.getBoundingClientRect(); setOpen({ kind: 'line', axis: 'row', pos, index: row, at: local(b.left, b.bottom + 6) }); }}><span>Row ⋯</span></button>
+				<button type="button" title="Column options (sort, move, duplicate, colour, delete)" onClick={event => { const b = event.currentTarget.getBoundingClientRect(); setOpen({ kind: 'line', axis: 'column', pos, index: column, at: local(b.left, b.bottom + 6) }); }}><span>Col ⋯</span></button>
+				<button type="button" className="is-danger" aria-label="Delete row" title="Delete row (Ctrl+Backspace)" disabled={rows <= 1} onClick={() => edit(pos, { do: 'delete', axis: 'row', at: row }, { row: Math.max(0, row - 1), column: Math.min(column, Math.max(0, cols - 1)) })}><Trash2 size={13}/></button>
+			</div>;
+		})()}
+
+		{spot && (open?.kind !== 'block' && open?.kind !== 'line' && open?.kind !== 'dock' && open?.kind !== 'date' && open?.kind !== 'toc') && <div className={'page-strip' + (middle === undefined || open?.kind === 'link' ? '' : ' is-middle')} role="toolbar" aria-label="Text" style={{ left: open?.kind === 'link' ? spot.x : middle ?? spot.x, ...(above ? { bottom: `calc(100% - ${spot.above - 6}px)` } : { top: (selection ? caret(selection.to).y : spot.y) + 8 }) }} ref={fit} onMouseDown={event => { if (!(event.target as HTMLElement).closest('input')) { event.preventDefault(); } }}>
 			{open?.kind === 'link' ? <form onSubmit={event => { event.preventDefault(); run(setLink(now(), open.from, open.to, String(new FormData(event.currentTarget).get('link')))); }}><input name="link" aria-label="Web address" autoFocus placeholder="https://…" defaultValue={open.href} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setOpen(null); view.current?.focus(); } }}/><button type="submit">Apply</button>{open.href && <button type="button" onClick={() => run(setLink(now(), open.from, open.to, ''))}>Remove</button>}</form>
 				: webLink && !selection ? <><a href={webLink.href} target="_blank" rel="noreferrer noopener" title={webLink.href}><ExternalLink size={13}/>Open</a><button type="button" onClick={() => setOpen({ kind: 'link', ...webLink })}>Edit link</button></> : <>
 					{selection && <PageStrip has={has} open={open?.kind === 'tool' ? open.menu : undefined} toggle={type => run(toggleLook(now(), now().selection.from, now().selection.to, type))} link={startLink} formula={insertFormula(state!) ? () => run(insertFormula(now())) : undefined}
@@ -329,6 +391,21 @@ export default function PageEditor({ value, onChange, limit, elements, onOpenEle
 		{searching && choices.length > 0 && <div className="page-menu is-search" role="listbox" aria-label={searching.sign === '/' ? 'Blocks' : 'Elements'} style={{ left: caret(searching.from).x, top: caret(searching.from).y + 4 }} ref={fit} onMouseDown={event => event.preventDefault()}>
 			{choices.map((item, index) => <div key={item.key + index} role="presentation">{!searching.word && item.group !== choices[index - 1]?.group && <h6>{item.group}</h6>}<button type="button" role="option" aria-selected={index === pick} ref={index === pick ? node => node?.scrollIntoView({ block: 'nearest' }) : undefined} onClick={item.run}>{item.icon}<span>{item.label}</span>{item.hint && <small>{item.hint}</small>}</button></div>)}
 		</div>}
+
+		{open?.kind === 'date' && <DatePicker
+			style={{ left: open.at.x, top: open.at.y }}
+			boxRef={fit}
+			onConfirm={result => insertDateText(result.formatted)}
+			onCancel={shut}
+		/>}
+
+		{open?.kind === 'toc' && state && (() => {
+			const tree = buildTocTree(headingNodes(state.doc));
+			return <nav className="page-toc" aria-label="Table of contents" style={{ left: open.at.x, top: open.at.y }} ref={fit} onMouseDown={event => event.preventDefault()}>
+				<header><span>On this page</span><button type="button" aria-label="Close table of contents" onClick={shut}><X size={13}/></button></header>
+				{tree.length > 0 ? renderToc(tree) : <p className="page-toc-empty">Add headings to build an outline.</p>}
+			</nav>;
+		})()}
 
 		{picked && <div className="page-picked" style={picked}/>}
 		{open?.kind === 'block' && held && <Menu key={held.line.pos} at={open.at} close={shut} keys={blockKey} items={blockMenu(held)}/>}
@@ -343,7 +420,7 @@ export default function PageEditor({ value, onChange, limit, elements, onOpenEle
 				{ label: row ? 'Move up' : 'Move left', icon: row ? <ArrowUp/> : <ArrowLeft/>, off: !at, run: () => edit(pos, { do: 'move', axis, at, to: at - 1 }, caret(at - 1)) }, { label: row ? 'Move down' : 'Move right', icon: row ? <ArrowDown/> : <ArrowRight/>, off: at >= last, run: () => edit(pos, { do: 'move', axis, at, to: at + 1 }, caret(at + 1)) },
 				{ label: 'Duplicate', icon: <CopyPlus/>, run: () => edit(pos, { do: 'duplicate', axis, at }, caret(at + 1)) }, { label: 'Colour', icon: <Palette/>, more: [{ colours: { only: 'background', background: undefined, pick: (_on, colour) => edit(pos, { do: 'colour', axis, at, colour }) } }] }, { label: 'Clear', icon: <Eraser/>, run: () => edit(pos, { do: 'clear', axis, at }, caret(at)) }, { label: 'Delete', icon: <Trash2/>, run: () => edit(pos, { do: 'delete', axis, at }, caret(Math.max(0, at - 1))) }
 			]}/>; })()}
-		<footer className="page-foot"><span>{count} {count === 1 ? 'word' : 'words'}</span>{full && <span role="alert">This page is full. Start another page, or make this one shorter.</span>}</footer>
+		<footer className="page-foot"><span>{count} {count === 1 ? 'word' : 'words'}{count >= 200 ? ` · ${Math.max(1, Math.round(count / 220))} min read` : ''}</span>{full && <span role="alert">This page is full. Start another page, or make this one shorter.</span>}</footer>
 		{held && tab && open?.kind !== 'ask' && createPortal(<PageDock bar={dock} size={held.size} counts={countText(state!.doc.textBetween(textOf(held).from, textOf(held).to, '\n', ' '))} kind={kindOf(held)} plain={noLook(held)} turns={canTurn(held)} open={open?.kind === 'dock' ? open.menu : undefined} tags={!!tags} close={letGo} remove={() => removeHeld(held)} ask={help && (() => askBlock(held))}
 			has={type => hasLook(state!.doc, textOf(held).from, textOf(held).to, type)} toggle={type => run(toggleLook(now(), textOf(held).from, textOf(held).to, type))} turn={kind => runOn(held, turned(held, kind))}
 			show={(menu, button) => { const box = button.getBoundingClientRect(); const bar = dock.current!.getBoundingClientRect(); setOpen(open?.kind === 'dock' && open.menu === menu ? null : { kind: 'dock', menu, at: { x: box.left - bar.left, y: box.top - bar.top - 8 } }); }}>

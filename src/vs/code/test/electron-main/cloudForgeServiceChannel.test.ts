@@ -322,6 +322,9 @@ suite('CloudForgeServiceChannel', () => {
 	test('accepts Quiz Studio requests by name, without a path, and picks the document itself', async () => {
 		const answer = { op: 'answer', sessionId: 's-1', index: 0, answer: { type: 'options', ids: ['D'] } };
 		assert.deepStrictEqual(validateCloudForgeServiceParams('study', answer), answer);
+		for (const op of ['searchQuestions', 'saveScenario', 'listScenarios', 'getScenario', 'deleteScenario', 'listExhibits', 'saveExhibit', 'importFigure', 'validateScenarioHcl', 'materializeScenario']) {
+			assert.deepStrictEqual(validateCloudForgeServiceParams('study', { op }), { op }, `study op ${op} should be allowed`);
+		}
 		assert.strictEqual(validateCloudForgeServiceParams('study', { op: 'readFile', path: 'C:/x' }), undefined);
 		assert.strictEqual(validateCloudForgeServiceParams('study', { sessionId: 's-1' }), undefined);
 		assert.strictEqual(validateCloudForgeServiceParams('study', { op: 'importText', name: 'x', text: 'x'.repeat(1_500_001) }), undefined);

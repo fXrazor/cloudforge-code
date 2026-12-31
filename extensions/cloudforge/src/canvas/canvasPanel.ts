@@ -940,7 +940,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 	private ensureActiveScope(): boolean | Promise<boolean> {
 		const graph = this.graph;
 		const tab = this.tab;
-		if (!graph || !tab || tab.isCurrent(graph)) {
+		if (!graph || graph.workspaceId === 'learning-sandbox' || !tab || tab.isCurrent(graph)) {
 			return true;
 		}
 		if (!this.panel?.active) {
@@ -2379,7 +2379,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 		this.layoutRestored = false;
 		this.flushBundleLayout(this.graph.architectureId);
 		this.flushTemplateLayouts(this.graph.architectureId);
-		if (this.tab && !this.tab.isCurrent(this.graph)) {
+		if (this.graph.workspaceId === 'learning-sandbox' || (this.tab && !this.tab.isCurrent(this.graph))) {
 			return;
 		}
 		if (this.host.onReadResourceValues) {

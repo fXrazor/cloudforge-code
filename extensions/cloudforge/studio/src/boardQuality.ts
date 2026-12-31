@@ -82,6 +82,33 @@ export function boardProblems(architecture: Architecture): BoardProblem[] {
 	}
 	// Sweep-line overlap detection across all non-ancestor resource pairs (catches overlapping sibling containers,
 	// VMs, and loose resources colliding with sibling subnets/containers without O(N^2) blowup at 2,000 blocks).
+	// Skip secondary noise when a container-to-container overlap between unshared ancestors already explains it.
+	const isBoxId = new Set(shown.filter(isBox).map(resource => resource.id));
+	const coveredByAncestor = (aId: string, aArea: ElementBox, bId: string, bArea: ElementBox): boolean => {
+		const aAnc = ancestors.get(aId)!;
+		const bAnc = ancestors.get(bId)!;
+		const aIsBox = isBoxId.has(aId);
+		const bIsBox = isBoxId.has(bId);
+		for (const p of aAnc) {
+			if (bAnc.has(p)) { continue; }
+			const pb = boxes.get(p);
+			if (!pb) { continue; }
+			if (bIsBox && meet(pb, bArea)) { return true; }
+			for (const q of bAnc) {
+				if (aAnc.has(q)) { continue; }
+				const qb = boxes.get(q);
+				if (qb && meet(pb, qb)) { return true; }
+			}
+		}
+		if (aIsBox) {
+			for (const q of bAnc) {
+				if (aAnc.has(q)) { continue; }
+				const qb = boxes.get(q);
+				if (qb && meet(aArea, qb)) { return true; }
+			}
+		}
+		return false;
+	};
 	const byX = shown.map(resource => ({ id: resource.id, area: boxes.get(resource.id)! })).sort((a, b) => a.area.x - b.area.x);
 	for (let i = 0; i < byX.length; i++) {
 		const a = byX[i];
@@ -91,7 +118,9 @@ export function boardProblems(architecture: Architecture): BoardProblem[] {
 			const b = byX[j];
 			if (b.area.x >= aRight) { break; }
 			if (aAnc.has(b.id) || ancestors.get(b.id)!.has(a.id)) { continue; }
-			if (meet(a.area, b.area)) { problems.push({ kind: 'overlap', id: a.id, with: b.id }); }
+			if (meet(a.area, b.area) && !coveredByAncestor(a.id, a.area, b.id, b.area)) {
+				problems.push({ kind: 'overlap', id: a.id, with: b.id });
+			}
 		}
 	}
 

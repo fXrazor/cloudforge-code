@@ -9,8 +9,9 @@
 
 import { escapeHtml } from '../agent/agentModel.ts';
 import { domainLevel, editOf, KIND_NAMES, PROBLEM_TEXT, weakDomains, type Certification, type QuestionEdit, type StudyBank, type StudyMode, type StudyQuestion } from '../learning/study.ts';
+import { renderScenarioWalkthrough } from '../learningWorkbench/scenarioWalkthroughView.ts';
 import type { ThreadPart } from './aiStudioModel.ts';
-import type { Draft, StudyState } from './studyFlow.ts';
+import type { Draft, LearningSearchFilter, StudyState } from './studyFlow.ts';
 import { button, MODE_TEXT, origin, questionBody, renderResults, renderSession, sessionBar, sessionList, short, STATUS_TEXT } from './studyQuestionView.ts';
 
 const count = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`;
@@ -35,17 +36,23 @@ function home(state: StudyState): ThreadPart[] {
 	const certification = certificationName(state.certifications, state.profile.certification);
 	const about = [certification, state.profile.goal === 'exam' ? 'for the exam' : state.profile.goal === 'work' ? 'for work' : '', state.profile.hints === true ? 'hints first' : ''].filter(part => part).join(', ');
 	const parts: ThreadPart[] = [{
-		key: 'intro', html: `<h2>What do you want to study?</h2><p class="muted">${about ? `Studying: ${escapeHtml(about)}. ${button('studyProfile', 'Change', { kind: 'link' })}` : `Tell the tutor once what you study for, and it takes that into account. ${button('studyProfile', 'Set it up', { kind: 'link' })}`}</p>`
-			+ `<div class="actions">${button('studyImport', 'Import a PDF or notes…', { title: 'PDF, text, Markdown, CSV or JSON, with or without questions in it. It is read on this computer.' })}${button('studyPaste', 'Paste questions')}<span class="narrowonly">${button('studyWide', 'Open beside the canvas', { title: 'With room for the list, the question and the tutor' })}</span></div>`
+		key: 'intro', html: `<h2>Learning Studio</h2><p class="muted">${about ? `Studying: ${escapeHtml(about)}. ${button('studyProfile', 'Change', { kind: 'link' })}` : `Import your PDFs, exam banks, or study notes, search every question locally, and turn any question into an interactive Clue Map on the canvas. ${button('studyProfile', 'Set study profile', { kind: 'link' })}`}</p>`
+			+ `<div class="actions">${button('studyImport', 'Import a PDF or notes…', { kind: 'primary', title: 'Pure-Rust PDF + offline Windows OCR + opt-in Vision exhibit rescue. Also supports Markdown, text, CSV, or JSON.' })}${button('studyPaste', 'Paste questions')}</div>`
 	}];
-	parts.push(writeForm(state));
+	parts.push(searchSection(state));
 	if (open.length) {
 		parts.push({ key: 'open', html: `<section><h3>Go on where you were</h3>${open.map(session => `<div class="line"><div><strong>${escapeHtml(session.title)}</strong><span class="muted">${MODE_TEXT[session.mode].name}, ${session.answered} of ${session.questions} answered</span></div>${button('studyResume', 'Continue', { id: session.id })}</div>`).join('')}</section>` });
 	}
 	parts.push({
-		key: 'banks', html: `<section><h3>Your questions</h3>${state.banks.length ? `<div class="cards">${state.banks.map(bank => bankCard(bank, state.certifications)).join('')}</div>`
-			: '<p class="muted">Nothing here yet. Have new questions written above, or import a document: with questions, or with notes to write questions from.</p>'}${state.oldBanks ? `<p class="muted small">The questions CloudForge used to bring are not shown any more. ${button('studyRemoveOld', 'Remove them', { kind: 'link' })}</p>` : ''}</section>`
+		key: 'banks', html: `<section><h3>Your question banks</h3>${state.banks.length ? `<div class="cards">${state.banks.map(bank => bankCard(bank, state.certifications)).join('')}</div>`
+			: '<p class="muted">No question banks yet. Import a PDF, exam bank, or your own notes above — or paste any question to start.</p>'}</section>`
 	});
+	if (state.scenarios?.length) {
+		parts.push({
+			key: 'scenarios',
+			html: `<section><h3>Saved interactive scenarios</h3><div class="cards">${state.scenarios.slice(0, 12).map(s => `<article class="bank"><strong>${escapeHtml(s.title)}</strong><span class="muted">${escapeHtml(s.provider)} · Saved in Learning DB</span><div class="actions">${button('scenarioOpenSaved', 'Open on Canvas', { id: s.id, kind: 'primary' })}${button('scenarioDelete', 'Delete', { id: s.id })}</div></article>`).join('')}</div></section>`
+		});
+	}
 	const tried = state.progress.flatMap(({ id, domains }) => domains.some(domain => domain.tried) ? [{ id, domains }] : []);
 	if (tried.length) {
 		parts.push({
@@ -61,26 +68,43 @@ function home(state: StudyState): ThreadPart[] {
 	return parts;
 }
 
-const countAndLevel = () => select('count', 'How many', [['5', '5'], ['10', '10'], ['20', '20'], ['40', '40']], '10') + select('level', 'Level', [['exam', 'As hard as the exam'], ['harder', 'Harder than the exam']], 'exam');
-
-/** New questions, about anything. Nothing here comes with CloudForge. */
-function writeForm(state: StudyState): ThreadPart {
-	const { screen, profile } = state;
-	const sources: (readonly [string, string])[] = [
-		...state.certifications.filter(c => !c.retired).map(c => [`exam:${c.id}`, `${c.code}: ${c.name}`] as const),
-		...(state.architecture ? [['architecture', `This architecture: ${state.architecture}`] as const] : []),
-		...state.labs.map(lab => [`lab:${lab.id}`, /^lab\b/i.test(lab.name) ? lab.name : `Lab: ${lab.name}`] as const),
-		['topic', 'Only the topic I type'],
+function searchSection(state: StudyState): ThreadPart {
+	const query = state.searchQuery ?? '';
+	const filter: LearningSearchFilter = state.searchFilter ?? 'all';
+	const filters: readonly (readonly [LearningSearchFilter, string])[] = [
+		['all', 'All'],
+		['weak', 'Weak'],
+		['bookmarked', 'Bookmarked'],
+		['scenario', 'Has Scenario']
 	];
-	const wanted = (screen.at === 'home' && screen.source) || (profile.certification ? `exam:${profile.certification}` : state.architecture ? 'architecture' : sources[0][0]);
-	// A template that is not in this architecture can be asked about from the library.
-	if (wanted.startsWith('lab:') && !sources.some(([id]) => id === wanted)) { sources.push([wanted, 'The lab from the library']); }
+	const hits = state.searchResults ?? [];
+	const resultsHtml = hits.length
+		? `<div class="search-hits">${hits.map(hit => `<div class="search-hit">
+			<div class="search-hit-body">
+				<strong>${escapeHtml(hit.text || hit.scenario.slice(0, 140))}</strong>
+				<span class="muted small">${escapeHtml([hit.bankName, hit.domain ?? '', hit.hasScenario ? 'Has Scenario' : ''].filter(Boolean).join(' · '))}</span>
+			</div>
+			<div class="actions">${button('studySearchStart', 'Study', { id: `${hit.bankId}/${hit.id}`, kind: 'primary' })}${button('studyBank', 'Open Bank', { id: hit.bankId })}</div>
+		</div>`).join('')}</div>`
+		: query || filter !== 'all'
+			? '<p class="muted small">No imported questions matched that search yet.</p>'
+			: '';
 	return {
-		key: 'write', html: `<section class="form" data-form><h3>New questions, written by AI</h3><div class="pair">${select('source', 'About', sources, wanted)}<label class="field"><span>Topic (optional)</span><input id="study-topic" data-field="topic" maxlength="200" placeholder="Such as private endpoints or NAT gateways"></label></div><div class="pair">${countAndLevel()}</div>`
-			+ `<div class="actions">${state.model ? button('studyWrite', 'Write questions', { kind: 'primary', off: !!state.busy }) : '<button type="button" class="primary" data-action="configureModels">Connect a model</button>'}</div>`
-			+ `<p class="muted small">${state.model ? `${escapeHtml(state.model)} writes different questions each time, from the official documentation. ` : 'A model writes different questions each time, from the official documentation. '}Each one is answered a second time without its key, and dropped when the answers differ.</p></section>`
+		key: 'search',
+		html: `<section data-form>
+			<div class="search-bar">
+				<input id="learning-search-input" data-field="search" type="search" value="${escapeHtml(query)}" placeholder="Search all imported questions by concept or keyword (typo-tolerant)…">
+				${button('learningSearch', 'Search')}
+			</div>
+			<div class="chips" role="group" aria-label="Filter questions">
+				${filters.map(([id, label]) => `<button type="button" class="chip" data-action="learningFilter" data-id="${id}" aria-pressed="${filter === id}">${label}</button>`).join('')}
+			</div>
+			${resultsHtml}
+		</section>`
 	};
 }
+
+const countAndLevel = () => select('count', 'How many', [['5', '5'], ['10', '10'], ['20', '20'], ['40', '40']], '10') + select('level', 'Level', [['exam', 'As hard as the exam'], ['harder', 'Harder than the exam']], 'exam');
 
 function weight(state: StudyState, certification: string, domain: string): string {
 	const found = state.certifications.find(c => c.id === certification)?.domains.find(d => d.name === domain);
@@ -171,7 +195,7 @@ function review(state: StudyState, draft: Draft): ThreadPart[] {
 	const head = `<h2>${escapeHtml(draft.document)}</h2><dl class="facts">${facts.map(([name, value]) => `<div><dt>${name}</dt><dd>${escapeHtml(value)}</dd></div>`).join('')}</dl>`
 		+ `<div class="form" data-form>${naming}`
 		+ (known === questions.length ? '<p>You have all of these already, so there is nothing to save. Your progress on them is unchanged.</p>' : '')
-		+ `<div class="actions">${button('studySaveImport', `Save ${count(wanted, 'question')}`, { kind: 'primary', off: !wanted })}${button('studyHome', 'Cancel')}${draft.keys ? '' : button('studyKeys', 'Show the answer keys', { title: 'They stay hidden, so you do not see the answers before you study.' })}</div>${write}</div>`;
+		+ `<div class="actions">${button('studySaveImport', `Save ${count(wanted, 'question')}`, { kind: 'primary', off: !wanted })}${look.length || figures ? button('studyRescueImport', 'Enhance exhibits & fix flagged with AI', { off: !!state.busy || !state.model, title: 'Opt-in Tier 3 Vision LLM pass: reads portal exhibit screenshots and cleans flagged tables/questions.' }) : ''}${button('studyHome', 'Cancel')}${draft.keys ? '' : button('studyKeys', 'Show the answer keys', { title: 'They stay hidden, so you do not see the answers before you study.' })}</div>${write}</div>`;
 	const others = questions.filter(question => !look.includes(question));
 	const shown = draft.all ? others : others.slice(0, 20);
 	return [
@@ -247,9 +271,22 @@ export function renderStudy(state: StudyState): StudyPage {
 	const { screen } = state;
 	const parts: ThreadPart[] = [];
 	const say = message(state);
-	const bar = (title: string) => ({ key: 'bar', html: `${button('studyHome', '‹ Quiz', { kind: 'link' })}<strong>${escapeHtml(title)}</strong>` });
+	const bar = (title: string) => ({ key: 'bar', html: `${button('studyHome', '‹ Learning', { kind: 'link' })}<strong>${escapeHtml(title)}</strong>` });
 	switch (screen.at) {
-		case 'home': parts.push({ key: 'message', html: say }, ...home(state)); break;
+		case 'home': {
+			const savedScenarioPart = state.activeScenario
+				? [{
+					key: 'scenario',
+					html: renderScenarioWalkthrough({
+						scenario: state.activeScenario,
+						activeState: state.scenarioState ?? 'before',
+						revealed: !!state.scenarioRevealed
+					})
+				}]
+				: [];
+			parts.push({ key: 'message', html: say }, ...home(state), ...savedScenarioPart);
+			break;
+		}
 		case 'profile': parts.push(bar('Study profile'), { key: 'message', html: say }, ...profile(state)); break;
 		case 'paste': parts.push(bar('Paste questions'), { key: 'message', html: say }, ...paste()); break;
 		case 'start': parts.push(bar('New session'), { key: 'message', html: say }, ...start(state)); break;
@@ -258,7 +295,17 @@ export function renderStudy(state: StudyState): StudyPage {
 		case 'bank': parts.push(bar('Questions'), { key: 'message', html: screen.editing ? '' : say }, ...bank(state)); break;
 		case 'session': {
 			const { session, index } = screen;
-			parts.push({ key: 'bar', html: sessionBar(state, session, index) }, { key: 'list', html: sessionList(session, index) }, { key: 'message', html: say }, ...(index < 0 ? renderResults(session) : renderSession(state, session, index)));
+			const scenarioPart = state.activeScenario
+				? [{
+					key: 'scenario',
+					html: renderScenarioWalkthrough({
+						scenario: state.activeScenario,
+						activeState: state.scenarioState ?? 'before',
+						revealed: !!state.scenarioRevealed
+					})
+				}]
+				: [];
+			parts.push({ key: 'bar', html: sessionBar(state, session, index) }, { key: 'list', html: sessionList(session, index) }, { key: 'message', html: say }, ...(index < 0 ? renderResults(session) : renderSession(state, session, index)), ...scenarioPart);
 		}
 	}
 	const session = screen.at === 'session' ? screen.session : undefined;

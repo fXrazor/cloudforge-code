@@ -651,3 +651,15 @@ test('agents: watchActive answers Workbench own canvas edits without Agents open
 		assert.match(JSON.stringify(answers.find(entry => entry.id === 2)?.answer), /Live editing is off/);
 	} finally { b.agents.watchActive(undefined); await b.agents.stop(); rmSync(b.root, { recursive: true, force: true }); }
 });
+
+test('agents: registerArchitecture adds agent-created architectures to the running server without stealing focus', async () => {
+	const b = bench();
+	try {
+		const fresh = { workspaceId: 'w', architectureId: 'arch-new', name: 'New Stack', project: 'My Project' };
+		assert.equal(await b.agents.registerArchitecture(fresh), false, 'returns false cleanly before server starts');
+		await b.agents.show();
+		assert.equal(await b.agents.registerArchitecture(fresh), true);
+		const added = b.sent().filter(([method, params]) => method === 'repo.add' && params.displayName === 'New Stack');
+		assert.equal(added.length, 1);
+	} finally { await b.agents.stop(); rmSync(b.root, { recursive: true, force: true }); }
+});
