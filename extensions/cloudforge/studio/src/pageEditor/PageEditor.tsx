@@ -5,7 +5,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { AlignCenter, AlignLeft, AlignRight, ArrowDown, ArrowDownAZ, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUp, ArrowUpAZ, ArrowUpToLine, Baseline, Calendar, ChevronLeft, ChevronRight, CodeXml, Columns2, Columns3, Columns4, Copy, CopyPlus, Database, Eraser, ExternalLink, FileText, GitFork, GripVertical, Group, Hash, Heading, Highlighter, Info, Link, List, ListTree, Minus, MousePointer2, MoveVertical, Palette, Plus, Redo, Rows3, Sigma, Smile, Sparkles, SquareDashed, SquareStack, Table, Tag, Trash2, Type, Ungroup, X } from 'lucide-react';
+import { AlignCenter, AlignLeft, AlignRight, ArrowDown, ArrowDownAZ, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUp, ArrowUpAZ, ArrowUpToLine, Baseline, Calendar, CodeXml, Columns2, Columns3, Columns4, Copy, CopyPlus, Database, Eraser, ExternalLink, FileText, GitFork, GripHorizontal, GripVertical, Group, Hash, Heading, Highlighter, Info, Link, List, ListTree, Minus, MousePointer2, MoveVertical, Palette, Plus, Redo, Rows3, Sigma, Smile, Sparkles, SquareDashed, SquareStack, Table, Tag, Trash2, Type, Ungroup, X } from 'lucide-react';
 import type { MarkType } from 'prosemirror-model';
 import { EditorState, TextSelection, type Transaction } from 'prosemirror-state';
 import { CellSelection, isInTable } from 'prosemirror-tables';
@@ -15,6 +15,7 @@ import { colourName, keepPaint, markColours, type Paint } from '../pageColours.t
 import type { PageElement } from '../pageLinks.ts';
 import { sampleTables } from '../schemaText.ts';
 import { AskPage } from './AskPage.tsx';
+import { DatePicker } from './DatePicker.tsx';
 import { askedNow, markAsked, pageAround, pagePart, withAnswer, type PagePart } from './pageHelp.ts';
 import type { PageHelp } from '../pageAsker.ts';
 import { chooseBlocks, chooseLine, chooseNothing, chosenPos, colourHere, countText, emojiBlocks, groupAt, groupBlocks, hasLook, indent, keepChosen, nextLine, outdent, paintText, stretchChoice, toggleLook, ungroup } from './blockChoice.ts';
@@ -24,13 +25,13 @@ import { fit, Menu, roomOf, turns, type Branch, type Item, type Pick, type Place
 import { asPage, linkInstead, tagBlocks, tagName, tagsIn } from './pageMoves.ts';
 import { emoji, findEmoji } from './emoji.ts';
 import { addColumn, addLine, caretLine, colourLine, columnsAt, deleteLine, dropLine, dropUnder, duplicateLine, kindOfLine, lineAt, lineUnder, moveCaretLine, moveLine, newColumns, setWidths, stackColumns, turnLine, type Line } from './pageLines.ts';
-import { blockAt, buildTocTree, clearLook, copiedText, deleteBlocks, duplicateBlocks, headingNodes, insertBlocks, insertFormula, isoDate, lineMarkdown, linkAt, linkLooks, type LinkLook, menuWord, monthGrid, pagePlugins, pageViews, pastedText, selectedBlocks, setLink, shiftBlocks, tableAt, type TocItem, turnBlocks, turnInto, type BlockKind } from './pagePlugins.ts';
+import { blockAt, buildTocTree, clearLook, copiedText, deleteBlocks, duplicateBlocks, headingNodes, insertBlocks, insertFormula, lineMarkdown, linkAt, linkLooks, type LinkLook, menuWord, pagePlugins, pageViews, pastedText, selectedBlocks, setLink, shiftBlocks, tableAt, type TocItem, turnBlocks, turnInto, type BlockKind } from './pagePlugins.ts';
 import { pageDocument, pageMarkdown, pageNodes, pageSchema } from './pageSchema.ts';
 import { newBoard, newTable, tableCsv, tableTransaction, type TableEdit } from './tableEdits.ts';
 
 const { marks, nodes } = pageSchema;
 interface Choice { key: string; label: string; hint?: string; group: string; icon: ReactNode; words?: string; run: () => void }
-type Open = { kind: 'ask'; part: PagePart; at: Place } | { kind: 'block'; at: Place } | { kind: 'line'; axis: 'row' | 'column'; pos: number; at: Place; index: number } | { kind: 'tool'; menu: StripMenu; at: Place; up: boolean } | { kind: 'dock'; menu: DockMenu; at: Place } | { kind: 'link'; from: number; to: number; href: string } | { kind: 'date'; year: number; month: number; at: Place } | { kind: 'toc'; at: Place };
+type Open = { kind: 'ask'; part: PagePart; at: Place } | { kind: 'block'; at: Place } | { kind: 'line'; axis: 'row' | 'column'; pos: number; at: Place; index: number } | { kind: 'tool'; menu: StripMenu; at: Place; up: boolean } | { kind: 'dock'; menu: DockMenu; at: Place } | { kind: 'link'; from: number; to: number; href: string } | { kind: 'date'; at: Place } | { kind: 'toc'; at: Place };
 
 const isoDay = (days: number) => { const day = new Date(); day.setDate(day.getDate() + days); return day.toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' }); };
 
@@ -110,12 +111,11 @@ export default function PageEditor({ value, onChange, limit, elements, onOpenEle
 	const openDatePicker = () => {
 		const editor = view.current; if (!editor) { return; }
 		const atWord = menuWord(editor.state); if (atWord) { editor.dispatch(editor.state.tr.delete(atWord.from, atWord.to)); }
-		const today = new Date(); const spot = caret(editor.state.selection.from);
-		setOpen({ kind: 'date', year: today.getFullYear(), month: today.getMonth(), at: { x: spot.x, y: spot.y + 6 } });
+		const spot = caret(editor.state.selection.from);
+		setOpen({ kind: 'date', at: { x: spot.x, y: spot.y + 6 } });
 	};
-	const stepMonth = (by: -1 | 1) => setOpen(current => current?.kind !== 'date' ? current : { ...current, month: (current.month + by + 12) % 12, year: current.year + (current.month + by < 0 ? -1 : current.month + by > 11 ? 1 : 0) });
-	const pickDay = (year: number, month: number, day: number) => {
-		const text = isoDate(year, month, day); setOpen(null);
+	const insertDateText = (text: string) => {
+		setOpen(null);
 		const editor = view.current; if (!editor) { return; }
 		const atWord = menuWord(editor.state); const tr = atWord ? editor.state.tr.delete(atWord.from, atWord.to) : editor.state.tr;
 		editor.dispatch(tr.insertText(text).scrollIntoView()); editor.focus();
@@ -329,10 +329,21 @@ export default function PageEditor({ value, onChange, limit, elements, onOpenEle
 	const middle = selection && spot ? caret(selection.to).above === spot.above ? (caret(selection.to).x + spot.x) / 2 : (() => { const box = (view.current!.domAtPos(selection.from).node.parentElement?.closest('p, h3, h4, h5, h6, td, th, li') ?? view.current!.dom).getBoundingClientRect(); return local(box.left + box.width / 2, 0).x; })() : undefined;
 	const above = !!spot && !!place.current && local(0, roomOf(place.current)?.top ?? 0).y < spot.above - 50;
 
-	// Escape closes the calendar date picker or outline popover and returns focus to the page.
-	useEffect(() => { if (open?.kind !== 'date' && open?.kind !== 'toc') { return undefined; } const down = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setOpen(null); view.current?.focus(); } }; window.addEventListener('keydown', down, true); return () => window.removeEventListener('keydown', down, true); }, [open?.kind]);
+	// Escape closes the outline popover (DatePicker handles its own Escape cleanly).
+	useEffect(() => { if (open?.kind !== 'toc') { return undefined; } const down = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setOpen(null); view.current?.focus(); } }; window.addEventListener('keydown', down, true); return () => window.removeEventListener('keydown', down, true); }, [open?.kind]);
 
-	return <div className={'page-editor page-float' + (held ? ' is-choosing' : '')} ref={place} onKeyDown={event => { if (event.defaultPrevented) { event.stopPropagation(); } }} onPointerMove={hover} onPointerLeave={() => { if (!open) { setOver(null); setCell(null); } }} onMouseDown={event => { if (open && !(event.target as HTMLElement).closest('.page-menu, .page-strip, .page-ask, .page-date, .page-toc') && !(open.kind === 'ask' && askHeld.current) && !(event.target as HTMLElement).closest('.page-dock')) { setOpen(null); } }}>
+	const activeTable = state && focused && inTable && open?.kind !== 'ask' && open?.kind !== 'date' && open?.kind !== 'toc' ? tableAt(state) : undefined;
+	const activeTableSpot = (() => {
+		if (!activeTable || !view.current || !place.current) { return null; }
+		const dom = view.current.nodeDOM(activeTable.pos);
+		const tableEl = dom instanceof HTMLElement ? dom.querySelector('table') : null;
+		if (!tableEl || tableEl.hidden) { return null; }
+		const box = tableEl.getBoundingClientRect();
+		const at = local(box.left, box.top);
+		return { x: at.x, y: Math.max(4, at.y - 44) };
+	})();
+
+	return <div className={'page-editor page-float' + (held ? ' is-choosing' : '')} ref={place} onKeyDown={event => { if (event.defaultPrevented) { event.stopPropagation(); } }} onPointerMove={hover} onPointerLeave={() => { if (!open) { setOver(null); setCell(null); } }} onMouseDown={event => { if (open && !(event.target as HTMLElement).closest('.page-menu, .page-strip, .page-ask, .page-date, .page-toc, .page-table-bar') && !(open.kind === 'ask' && askHeld.current) && !(event.target as HTMLElement).closest('.page-dock')) { setOpen(null); } }}>
 		<div ref={host} onClick={event => { if (event.target === event.currentTarget) { view.current?.focus(); } }}/>
 		{over && state && over.pos < state.doc.content.size && <div className={'page-handle' + (over.inner ? ' is-inner' : '')} style={{ top: over.top, left: over.left, /* The handle holds the pointer for the whole drag. */ opacity: drop ? 0 : undefined }}>
 			<button type="button" tabIndex={-1} aria-label="Add a block below" title="Add a line below. Alt+click adds it above" onMouseDown={event => event.preventDefault()} onClick={event => run(addLine(now(), over.pos, event.altKey, '/'))}><Plus size={14}/></button>
@@ -343,10 +354,30 @@ export default function PageEditor({ value, onChange, limit, elements, onOpenEle
 			const grip = (axis: 'row' | 'column') => (event: React.PointerEvent) => { const { pos } = cell; const index = axis === 'row' ? cell.row : cell.column; const at = axis === 'row' ? { x: side.x, y: side.y + 26 } : { x: top.x, y: top.y + 6 };
 				drag(event, () => undefined, (next, moved) => { if (!moved) { setOpen({ kind: 'line', axis, pos, index, at }); return; } const over = document.elementFromPoint(axis === 'row' ? cell.table.left + 12 : next.clientX, axis === 'row' ? next.clientY : cell.table.top + 8)?.closest<HTMLTableCellElement>('td, th'); if (!over) { return; } const to = axis === 'row' ? (over.parentElement as HTMLTableRowElement).rowIndex : over.cellIndex; if (to !== index) { edit(pos, { do: 'move', axis, at: index, to }, axis === 'row' ? { row: to, column: cell.column } : { row: cell.row, column: to }); } }); };
 			return <>
-				<button type="button" tabIndex={-1} className="page-grip is-column" aria-label={'Column ' + (cell.column + 1)} title="Drag to move, click for more" style={{ left: top.x, top: top.y - 9, width: cell.columnBox.width }} onPointerDown={grip('column')}/><button type="button" tabIndex={-1} className="page-grip is-row" aria-label={'Row ' + (cell.row + 1)} title="Drag to move, click for more" style={{ left: side.x - 9, top: side.y, height: cell.rowBox.height }} onPointerDown={grip('row')}/>
-				<button type="button" tabIndex={-1} className="page-grip is-add" aria-label="Add a column" title="Add a column" style={{ left: end.x + 2, top: top.y, width: 14, height: cell.table.height }} onMouseDown={event => event.preventDefault()} onClick={() => { const wide = now().doc.nodeAt(cell.pos)!.firstChild!.childCount; edit(cell.pos, { do: 'insert', axis: 'column', at: wide }, { row: 0, column: wide }); }}><Plus size={11}/></button>
-				<button type="button" tabIndex={-1} className="page-grip is-add" aria-label="Add a row" title="Add a row" style={{ left: side.x, top: end.y + 2, width: cell.table.width, height: 14 }} onMouseDown={event => event.preventDefault()} onClick={() => { const rows = now().doc.nodeAt(cell.pos)!.childCount; edit(cell.pos, { do: 'insert', axis: 'row', at: rows }, { row: rows, column: 0 }); }}><Plus size={11}/></button>
+				<button type="button" tabIndex={-1} className="page-grip is-column" aria-label={'Column ' + (cell.column + 1)} title="Drag to reorder column, click for column options" style={{ left: top.x + cell.columnBox.width / 2 - 14, top: top.y - 11 }} onPointerDown={grip('column')}><GripHorizontal size={12}/></button>
+				<button type="button" tabIndex={-1} className="page-grip is-row" aria-label={'Row ' + (cell.row + 1)} title="Drag to reorder row, click for row options" style={{ left: side.x - 11, top: side.y + cell.rowBox.height / 2 - 14 }} onPointerDown={grip('row')}><GripVertical size={12}/></button>
+				<button type="button" tabIndex={-1} className="page-grip is-add is-add-col" aria-label="Add a column" title="Add a column" style={{ left: end.x + 4, top: top.y, height: cell.table.height }} onMouseDown={event => event.preventDefault()} onClick={() => { const wide = now().doc.nodeAt(cell.pos)!.firstChild!.childCount; edit(cell.pos, { do: 'insert', axis: 'column', at: wide }, { row: 0, column: wide }); }}><Plus size={12}/></button>
+				<button type="button" tabIndex={-1} className="page-grip is-add is-add-row" aria-label="Add a row" title="Add a row" style={{ left: side.x, top: end.y + 4, width: cell.table.width }} onMouseDown={event => event.preventDefault()} onClick={() => { const rows = now().doc.nodeAt(cell.pos)!.childCount; edit(cell.pos, { do: 'insert', axis: 'row', at: rows }, { row: rows, column: 0 }); }}><Plus size={12}/><span>Add row</span></button>
 			</>; })()}
+
+		{activeTable && activeTableSpot && (() => {
+			const { pos, node: tableNode, row, column } = activeTable;
+			const colAlign = (tableNode.firstChild?.maybeChild(column)?.attrs.align as Align | undefined) ?? 'left';
+			const colHeading = tableNode.firstChild?.maybeChild(column)?.textContent.trim();
+			const rows = tableNode.childCount; const cols = tableNode.firstChild?.childCount ?? 0;
+			return <div className="page-table-bar" role="toolbar" aria-label="Table controls" style={{ left: activeTableSpot.x, top: activeTableSpot.y }} ref={fit} onMouseDown={event => event.preventDefault()}>
+				<button type="button" title="Insert row below (Ctrl+Enter)" onClick={() => edit(pos, { do: 'insert', axis: 'row', at: row + 1 }, { row: row + 1, column })}><Plus size={13}/><span>Row</span></button>
+				<button type="button" title="Insert column right (Ctrl+Shift+Enter)" onClick={() => edit(pos, { do: 'insert', axis: 'column', at: column + 1 }, { row, column: column + 1 })}><Plus size={13}/><span>Col</span></button>
+				<i/>
+				{([['left', 'Align left', <AlignLeft size={13}/>], ['center', 'Align centre', <AlignCenter size={13}/>], ['right', 'Align right', <AlignRight size={13}/>]] as const).map(([side, label, icon]) => <button key={side} type="button" aria-label={label} title={label} aria-pressed={colAlign === side} onClick={() => edit(pos, { do: 'align', at: column, align: side === 'left' ? null : side }, { row, column })}>{icon}</button>)}
+				<button type="button" aria-label="Sort column A to Z" title="Sort column A to Z" onClick={() => edit(pos, { do: 'sort', at: column, down: false }, { row, column })}><ArrowDownAZ size={13}/></button>
+				<button type="button" aria-label="Show as Kanban board" title={colHeading ? `Show as board by "${colHeading}"` : 'Name this column header to show as a board'} disabled={!colHeading} onClick={() => edit(pos, { do: 'board', at: column })}><Columns3 size={13}/></button>
+				<i/>
+				<button type="button" title="Row options (move, duplicate, colour, delete)" onClick={event => { const b = event.currentTarget.getBoundingClientRect(); setOpen({ kind: 'line', axis: 'row', pos, index: row, at: local(b.left, b.bottom + 6) }); }}><span>Row ⋯</span></button>
+				<button type="button" title="Column options (sort, move, duplicate, colour, delete)" onClick={event => { const b = event.currentTarget.getBoundingClientRect(); setOpen({ kind: 'line', axis: 'column', pos, index: column, at: local(b.left, b.bottom + 6) }); }}><span>Col ⋯</span></button>
+				<button type="button" className="is-danger" aria-label="Delete row" title="Delete row (Ctrl+Backspace)" disabled={rows <= 1} onClick={() => edit(pos, { do: 'delete', axis: 'row', at: row }, { row: Math.max(0, row - 1), column: Math.min(column, Math.max(0, cols - 1)) })}><Trash2 size={13}/></button>
+			</div>;
+		})()}
 
 		{spot && (open?.kind !== 'block' && open?.kind !== 'line' && open?.kind !== 'dock' && open?.kind !== 'date' && open?.kind !== 'toc') && <div className={'page-strip' + (middle === undefined || open?.kind === 'link' ? '' : ' is-middle')} role="toolbar" aria-label="Text" style={{ left: open?.kind === 'link' ? spot.x : middle ?? spot.x, ...(above ? { bottom: `calc(100% - ${spot.above - 6}px)` } : { top: (selection ? caret(selection.to).y : spot.y) + 8 }) }} ref={fit} onMouseDown={event => { if (!(event.target as HTMLElement).closest('input')) { event.preventDefault(); } }}>
 			{open?.kind === 'link' ? <form onSubmit={event => { event.preventDefault(); run(setLink(now(), open.from, open.to, String(new FormData(event.currentTarget).get('link')))); }}><input name="link" aria-label="Web address" autoFocus placeholder="https://…" defaultValue={open.href} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setOpen(null); view.current?.focus(); } }}/><button type="submit">Apply</button>{open.href && <button type="button" onClick={() => run(setLink(now(), open.from, open.to, ''))}>Remove</button>}</form>
@@ -361,25 +392,12 @@ export default function PageEditor({ value, onChange, limit, elements, onOpenEle
 			{choices.map((item, index) => <div key={item.key + index} role="presentation">{!searching.word && item.group !== choices[index - 1]?.group && <h6>{item.group}</h6>}<button type="button" role="option" aria-selected={index === pick} ref={index === pick ? node => node?.scrollIntoView({ block: 'nearest' }) : undefined} onClick={item.run}>{item.icon}<span>{item.label}</span>{item.hint && <small>{item.hint}</small>}</button></div>)}
 		</div>}
 
-		{open?.kind === 'date' && (() => {
-			const nowDate = new Date();
-			const isToday = (day: number) => day === nowDate.getDate() && open.year === nowDate.getFullYear() && open.month === nowDate.getMonth();
-			return <div className="page-date" role="dialog" aria-label="Choose a date" style={{ left: open.at.x, top: open.at.y }} ref={fit} onMouseDown={event => event.preventDefault()}>
-				<div className="page-date-head">
-					<button type="button" aria-label="Previous month" onClick={() => stepMonth(-1)}><ChevronLeft size={14}/></button>
-					<span>{new Date(open.year, open.month, 1).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</span>
-					<button type="button" aria-label="Next month" onClick={() => stepMonth(1)}><ChevronRight size={14}/></button>
-				</div>
-				<div className="page-date-days">
-					{['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'].map(day => <div key={day} className="page-date-weekday" aria-hidden="true">{day}</div>)}
-					{monthGrid(open.year, open.month).map((day, index) => day === null ? <div key={index}/> : <button key={index} type="button" className={isToday(day) ? 'is-today' : undefined} aria-label={isoDate(open.year, open.month, day)} aria-current={isToday(day) ? 'date' : undefined} onClick={() => pickDay(open.year, open.month, day)}>{day}</button>)}
-				</div>
-				<div className="page-date-foot">
-					<button type="button" onClick={() => pickDay(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate())}>Today</button>
-					<button type="button" onClick={shut}>Cancel</button>
-				</div>
-			</div>;
-		})()}
+		{open?.kind === 'date' && <DatePicker
+			style={{ left: open.at.x, top: open.at.y }}
+			boxRef={fit}
+			onConfirm={result => insertDateText(result.formatted)}
+			onCancel={shut}
+		/>}
 
 		{open?.kind === 'toc' && state && (() => {
 			const tree = buildTocTree(headingNodes(state.doc));

@@ -424,6 +424,10 @@ export const markdownOf = (node: PageNode) => node.isTextblock && node.type === 
 export const isoDate = (year: number, month: number, day: number) =>
 	new Date(year, month, day).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
 
+/** YYYY-MM-DD local date string for frontmatter properties. */
+export const ymdDate = (year: number, month: number, day: number) =>
+	`${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+
 /** The days of a month as a full 7-column grid, padded with `null` at the start and end. */
 export const monthGrid = (year: number, month: number): (number | null)[] => {
 	const first = new Date(year, month, 1); const out: (number | null)[] = [];
@@ -433,6 +437,47 @@ export const monthGrid = (year: number, month: number): (number | null)[] => {
 	while (out.length % 7 !== 0) { out.push(null); }
 	return out;
 };
+
+export interface DatePick { readonly year: number; readonly month: number; readonly day: number }
+export interface DatePickerResult {
+	readonly start: DatePick;
+	readonly end?: DatePick;
+	readonly time?: string;
+	readonly formatted: string;
+	readonly ymd: string;
+}
+
+export function parseYmd(value: string | undefined): DatePick | undefined {
+	const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value?.trim() ?? '');
+	if (!match) { return undefined; }
+	const year = Number(match[1]); const month = Number(match[2]) - 1; const day = Number(match[3]);
+	if (month < 0 || month > 11 || day < 1 || day > 31) { return undefined; }
+	return { year, month, day };
+}
+
+export function formatDateResult(start: DatePick, end?: DatePick, time?: string): DatePickerResult {
+	const head = isoDate(start.year, start.month, start.day);
+	const cleanTime = time?.trim();
+	const same = !!end && start.year === end.year && start.month === end.month && start.day === end.day;
+	const formatted = end && !same
+		? `${head} – ${isoDate(end.year, end.month, end.day)}`
+		: cleanTime ? `${head}, ${cleanTime}` : head;
+	return { start, end: end && !same ? end : undefined, time: cleanTime || undefined, formatted, ymd: ymdDate(start.year, start.month, start.day) };
+}
+
+export interface CalendarCell { readonly year: number; readonly month: number; readonly day: number; readonly outside: boolean }
+
+/** A full 6-row (42-cell) calendar grid with adjacent month days filled in for Capacities-style picking. */
+export function calendarMatrix(year: number, month: number): CalendarCell[] {
+	const firstWeekday = new Date(year, month, 1).getDay();
+	const start = new Date(year, month, 1 - firstWeekday);
+	const out: CalendarCell[] = [];
+	for (let i = 0; i < 42; i++) {
+		const d = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i);
+		out.push({ year: d.getFullYear(), month: d.getMonth(), day: d.getDate(), outside: d.getMonth() !== month });
+	}
+	return out;
+}
 
 export interface TocHeading { readonly level: number; readonly text: string; readonly pos: number }
 export interface TocItem extends TocHeading { readonly children: TocItem[] }
