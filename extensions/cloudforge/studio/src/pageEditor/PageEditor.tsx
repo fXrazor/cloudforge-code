@@ -16,7 +16,7 @@ import type { PageElement } from '../pageLinks.ts';
 import { sampleTables } from '../schemaText.ts';
 import { AskPage } from './AskPage.tsx';
 import { DatePicker } from './DatePicker.tsx';
-import { askedNow, markAsked, pageAround, pagePart, withAnswer, type PagePart } from './pageHelp.ts';
+import { askedNow, askedPart, markAsked, pageAround, pagePart, withAnswer, type PagePart } from './pageHelp.ts';
 import type { PageHelp } from '../pageAsker.ts';
 import { chooseBlocks, chooseLine, chooseNothing, chosenPos, colourHere, countText, emojiBlocks, groupAt, groupBlocks, hasLook, indent, keepChosen, nextLine, outdent, paintText, stretchChoice, toggleLook, ungroup } from './blockChoice.ts';
 import { PageDock, type DockMenu } from './PageDock.tsx';
@@ -54,8 +54,18 @@ export default function PageEditor({ value, onChange, limit, elements, onOpenEle
 	const [dismissed, setDismissed] = useState(''); const [pick, setPick] = useState(0); const [drop, setDrop] = useState<{ left: number; top: number; width: number; height: number } | null>(null); const embedding = useRef(false); const [sending, setSending] = useState(false);
 	/** The part of the tab the bar at the bottom belongs to. */ const [tab, setTab] = useState<HTMLElement | null>(null); const dock = useRef<HTMLDivElement>(null); /** While the mouse still selects, nothing floats in its way. */ const [pressing, setPressing] = useState(false); /** A selection whose bar was sent away with Escape. */ const [hushed, setHushed] = useState('');
 	const latest = useRef({ onChange, onOpenElement, limit, look, onPicture, menu: undefined as ((event: KeyboardEvent) => boolean) | undefined }); latest.current.onChange = onChange; latest.current.onOpenElement = onOpenElement; latest.current.limit = limit; latest.current.look = look; latest.current.onPicture = onPicture;
+	const pendingSync = useRef<{ state: EditorState; markdown?: string } | null>(null);
+	const fullRef = useRef(false);
+	const lookInit = useRef(false);
 
 	useEffect(() => {
+		const flushSync = () => {
+			const pending = pendingSync.current;
+			if (!pending || !view.current) { return; }
+			pendingSync.current = null;
+			if (pending.markdown !== undefined) { latest.current.onChange(pending.markdown); }
+			setState(pending.state);
+		};
 		const keep = (files: FileList | undefined, at?: number) => {
 			const pictures = [...files ?? []].filter(file => file.type.startsWith('image/')); const { onPicture: save } = latest.current; if (!pictures.length || !save) { return false; }
 			void (async () => { for (const picture of pictures) { const ref = await save(picture); const now = view.current; if (!ref || !now) { continue; } const name = picture.name.replace(/\.\w+$/, '') || 'Picture'; const { tr } = now.state; const text = pageSchema.text(name, [marks.link.create({ href: '#' + ref })]); now.dispatch((at === undefined ? tr.replaceSelectionWith(text, false) : tr.insert(Math.min(at, tr.doc.content.size), text)).scrollIntoView()); } })(); return true;
@@ -65,7 +75,7 @@ export default function PageEditor({ value, onChange, limit, elements, onOpenEle
 			state: EditorState.create({ doc: pageDocument(value), plugins: [...pagePlugins(), linkLooks(() => latest.current.look)] }), nodeViews: pageViews, attributes: { class: 'markdown page-text', role: 'textbox', 'aria-multiline': 'true', 'aria-label': label, spellcheck: 'true' },
 			clipboardTextParser: (text, context, plain) => context.parent.type.spec.code || plain ? undefined as never : pastedText(text), clipboardTextSerializer: copiedText,
 			handleKeyDown: (_, event) => latest.current.menu?.(event) ?? false,
-			handleDOMEvents: { focus: () => { setFocused(true); return false; }, blur: () => { setFocused(false); return false; }, mousedown: (editor, event) => { if (!event.button) { setHushed(''); setPressing(true); window.addEventListener('pointerup', () => setPressing(false), { once: true }); window.addEventListener('dragend', () => setPressing(false), { once: true }); } if (chosenPos(editor.state) !== undefined) { editor.dispatch(chooseNothing(editor.state.tr)); } return false; } },
+			handleDOMEvents: { focus: () => { setFocused(true); return false; }, blur: () => { flushSync(); setFocused(false); return false; }, mousedown: (editor, event) => { if (!event.button) { setHushed(''); setPressing(true); window.addEventListener('pointerup', () => setPressing(false), { once: true }); window.addEventListener('dragend', () => setPressing(false), { once: true }); } if (chosenPos(editor.state) !== undefined) { editor.dispatch(chooseNothing(editor.state.tr)); } return false; } },
 			handleClick: (editor, pos, event) => {
 				const link = (event.target as HTMLElement).closest('a'); const href = link?.getAttribute('href'); if (!href || event.button) { return false; }
 				if (href[0] === '#') { latest.current.onOpenElement(href.slice(1)); return true; }
@@ -74,17 +84,26 @@ export default function PageEditor({ value, onChange, limit, elements, onOpenEle
 			},
 			dispatchTransaction(this: EditorView, tr: Transaction) {
 				const next = this.state.apply(tr);
+				let nextMarkdown: string | undefined;
 				if (tr.docChanged && tr.getMeta('outside') === undefined) {
 					const markdown = pageMarkdown(next.doc);
 					// A page that is full takes no more, but can always be made shorter.
-					if (markdown.length > latest.current.limit && markdown.length > written.current.length) { setFull(true); return; }
-					setFull(false); this.updateState(next); if (markdown !== written.current) { written.current = markdown; latest.current.onChange(markdown); }
+					if (markdown.length > latest.current.limit && markdown.length > written.current.length) {
+						if (!fullRef.current) { fullRef.current = true; setFull(true); }
+						return;
+					}
+					if (fullRef.current) { fullRef.current = false; setFull(false); }
+					this.updateState(next);
+					if (markdown !== written.current) { written.current = markdown; nextMarkdown = markdown; }
 				} else { this.updateState(next); }
-				setState(next);
+				// Coalesce React updates within one microtask so rapid typing / DOMObserver flushes never trigger a render loop.
+				const hadPending = pendingSync.current !== null;
+				pendingSync.current = { state: next, markdown: nextMarkdown ?? pendingSync.current?.markdown };
+				if (!hadPending) { queueMicrotask(flushSync); }
 			}
 		});
 		view.current = editor; setState(editor.state); if (!value.trim()) { editor.focus(); }
-		return () => { view.current = null; editor.destroy(); };
+		return () => { pendingSync.current = null; view.current = null; editor.destroy(); };
 	}, []);
 	useLayoutEffect(() => { setTab(place.current!.closest<HTMLElement>('.page-tab, .doc-panel, .document-pages') ?? place.current); }, []);
 	// A press somewhere else puts away what is open. Beside the text of the page it also lets go of the blocks.
@@ -92,7 +111,7 @@ export default function PageEditor({ value, onChange, limit, elements, onOpenEle
 	// An undo on the canvas, or an edit made elsewhere, shows here too.
 	useEffect(() => { const editor = view.current; if (editor && value !== written.current) { written.current = value; const doc = pageDocument(value); editor.dispatch(editor.state.tr.replaceWith(0, editor.state.doc.content.size, doc.content).setMeta('outside', true).setMeta('addToHistory', false)); } }, [value]);
 
-	useEffect(() => { const editor = view.current; if (editor) { editor.dispatch(editor.state.tr.setMeta('looks', true).setMeta('addToHistory', false)); } }, [look]);
+	useEffect(() => { if (!lookInit.current) { lookInit.current = true; return; } const editor = view.current; if (editor) { editor.dispatch(editor.state.tr.setMeta('looks', true).setMeta('addToHistory', false)); } }, [look]);
 
 	const run = (tr: Transaction | undefined) => { const editor = view.current; if (editor && tr) { editor.dispatch(tr); } setOpen(null); editor?.focus(); };
 	const now = () => view.current!.state;
@@ -102,8 +121,8 @@ export default function PageEditor({ value, onChange, limit, elements, onOpenEle
 	/** Opens Ask AI for a part of the page, below it. */
 	const askHeld = useRef(false);
 	const startAsk = (part: PagePart) => { const editor = view.current!; editor.dispatch(markAsked(editor.state, part)); const spot = caret(Math.min(part.inline ? part.to : Math.max(0, part.to - 1), editor.state.doc.content.size)); const start = caret(part.from); setOpen({ kind: 'ask', part, at: { x: part.inline && spot.above === start.above ? start.x : Math.min(start.x, 48), y: spot.y + 8 } }); };
-	const endAsk = () => { const editor = view.current; if (editor) { editor.dispatch(markAsked(editor.state, null)); } setOpen(null); editor?.focus(); };
-	useEffect(() => { const editor = view.current; if (editor && open?.kind !== 'ask') { editor.dispatch(markAsked(editor.state, null)); } }, [open?.kind === 'ask']);
+	const endAsk = () => { const editor = view.current; if (editor && askedPart.getState(editor.state)) { editor.dispatch(markAsked(editor.state, null)); } setOpen(null); editor?.focus(); };
+	useEffect(() => { const editor = view.current; if (editor && open?.kind !== 'ask' && askedPart.getState(editor.state)) { editor.dispatch(markAsked(editor.state, null)); } }, [open?.kind === 'ask']);
 
 	const choose = (make: () => Transaction | undefined) => () => { const editor = view.current!; const at = menuWord(editor.state); if (at) { editor.dispatch(editor.state.tr.delete(at.from, at.to)); } run(make()); };
 	const turnTo = (line: Line | undefined, kind: BlockKind) => line && turnLine(now(), line.pos, kind, turnInto);

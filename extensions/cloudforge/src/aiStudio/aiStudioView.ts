@@ -364,7 +364,7 @@ select { min-width: 0; background: var(--vscode-dropdown-background); color: var
 .msg-tools .icon-btn { width: 24px; height: 24px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 5px; background: transparent; color: var(--vscode-descriptionForeground); }
 .msg-tools .icon-btn:hover:not(:disabled):not(.chip):not(.primary):not([aria-pressed]) { background: var(--vscode-toolbar-hoverBackground); color: var(--vscode-foreground); }
 .msg-tools svg { width: 14px; height: 14px; }
-.msg.assistant table { width: 100%; margin: 6px 0 10px; border-collapse: collapse; }
+.msg.assistant table { display: block; max-width: 100%; overflow-x: auto; margin: 6px 0 10px; border-collapse: collapse; }
 .msg.assistant th, .msg.assistant td { padding: 6px 8px; border-bottom: 1px solid var(--vscode-panel-border, rgba(128,128,128,.25)); text-align: left; vertical-align: top; }
 .msg.assistant th { font-weight: 600; }
 .msg.assistant td code { overflow-wrap: anywhere; }
@@ -380,7 +380,7 @@ select { min-width: 0; background: var(--vscode-dropdown-background); color: var
 .about { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 4px; }
 .about span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 6px; border: 1px solid var(--vscode-widget-border, var(--vscode-input-border, transparent)); border-radius: 6px; font-size: 11px; }
 .bubble { background: color-mix(in srgb, var(--vscode-foreground) 8%, transparent); border-radius: 10px; padding: 7px 11px; max-width: 85%; overflow-wrap: anywhere; }
-.msg.assistant { line-height: 1.5; }
+.msg.assistant { line-height: 1.5; overflow-wrap: anywhere; }
 .msg.assistant p { margin: 0 0 6px; }
 .msg.assistant ul, .msg.assistant ol { margin: 0 0 6px; padding-left: 18px; }
 .reasoning { margin-bottom: 6px; }
@@ -608,13 +608,17 @@ ${TABS_CSS}${CODE_CSS}${PLACES_CSS}${ASIDE_CSS}${CHOICES_CSS}</style>
 		};
 	}
 ${PLACES_SCRIPT}	const draw = pane(() => thread);
-	function countSeconds() {
-		for (const node of thread.querySelectorAll('[data-since]')) {
+	let hasTicking = false;
+	function countSeconds(force) {
+		if (!force && !busy && !hasTicking) { return; }
+		const nodes = thread.querySelectorAll('[data-since]');
+		hasTicking = nodes.length > 0;
+		for (const node of nodes) {
 			const s = Math.max(0, Math.round((Date.now() - Number(node.dataset.since)) / 1000));
 			node.textContent = s < 60 ? s + ' s' : Math.floor(s / 60) + ' min ' + s % 60 + ' s';
 		}
 	}
-	setInterval(countSeconds, 1000);
+	setInterval(() => countSeconds(false), 1000);
 	let commentsOpen;
 	let stick = true;
 	const saved = vscode.getState();
@@ -848,7 +852,7 @@ ${CHOICES_SCRIPT}
 		const follow = stick;
 		draw(m.order, m.changed);
 		const answers = thread.querySelectorAll('.part:has(.msg-tools)'); answers.forEach((node, at) => node.classList.toggle('last-answer', at === answers.length - 1 && !busy));
-		countSeconds();
+		countSeconds(true);
 		if (restoreFocus && guiding && !busy) {
 			const next = thread.querySelector('h2');
 			if (next) { next.tabIndex = -1; next.focus({preventScroll:true}); }
@@ -856,7 +860,10 @@ ${CHOICES_SCRIPT}
 		const comments = thread.querySelector('details.comments');
 		if (comments) {
 			if (commentsOpen !== undefined && !comments.querySelector('.focused')) { comments.open = commentsOpen; }
-			comments.addEventListener('toggle', () => { commentsOpen = comments.open; });
+			if (!comments.dataset.bound) {
+				comments.dataset.bound = '1';
+				comments.addEventListener('toggle', () => { commentsOpen = comments.open; });
+			}
 		}
 		const agentIs = m.agents.find(item => item.value === m.agentId) || m.agents[0]; agentNow = agentIs ? agentIs.value : ''; hasModels = !!m.models.length;
 		document.getElementById('agentName').textContent = agentIs ? agentIs.label : 'No agents'; agent.title = agentIs && agentIs.title || 'Choose an agent';
