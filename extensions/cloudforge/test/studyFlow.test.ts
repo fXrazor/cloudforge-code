@@ -7,7 +7,6 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { StudyFlow, type StudyHost } from '../src/aiStudio/studyFlow.ts';
 import { renderStudy } from '../src/aiStudio/studyView.ts';
-import { studyLab } from '../src/learning/studyLab.ts';
 import { fakeStudy } from './fixtures/fakeStudy.ts';
 import { fakeWriter, PAGE, QUOTE } from './fixtures/fakeWriter.ts';
 
@@ -97,18 +96,40 @@ test('guided study: hints in steps, the tutor never has an answer that is not on
 	assert.match(html(), /1 of 2/);
 });
 
-test('the practice architecture has the answer in it only once that was shown, and not every question has one', async () => {
-	const built: { name: string; code: string }[] = [];
-	const { flow, html } = await start('guided', { build: async (question, shown, exam) => { const lab = studyLab(question, shown, exam)!; built.push({ name: lab.name, code: lab.files[0].contents }); return true; } });
+test('the interactive scenario builds for any question and reveals the solution only after answering', async () => {
+	const built: { question: string; shown: boolean }[] = [];
+	const { flow, html } = await start('guided', {
+		build: async (question, shown) => {
+			built.push({ question: question.prompt, shown });
+			return {
+				id: 'scn-test',
+				bankId: 'bank-1',
+				questionId: question.id,
+				title: 'NSG Region Match',
+				provider: 'azurerm',
+				beforeFiles: [{ fileName: 'main.tf', contents: 'resource "azurerm_virtual_network" "tdvnet3" {}' }],
+				afterFiles: [{ fileName: 'main.tf', contents: 'resource "azurerm_subnet_network_security_group_association" "fix" {}' }],
+				annotations: [
+					{ id: 'n1', targetAddress: 'azurerm_virtual_network.tdvnet3', tone: 'clue', title: 'TDVnet3', body: 'East Asia', visibleIn: 'both' },
+					{ id: 'n2', tone: 'fixed', title: 'Solution', body: 'Same region match', visibleIn: 'after' }
+				],
+				connections: [],
+				layout: { version: 1, state: shown ? 'after' : 'before', resources: {}, items: [], connections: [] },
+				walkthrough: { conceptTitle: 'NSG Regional Binding', clueSummary: 'Compare regions.', mechanismSteps: [], madeUpAssumptions: [], options: [], verifyCommands: [] }
+			};
+		}
+	});
 	assert.match(html(), /See it on the canvas/);
 	await flow.action('studyBuild', undefined);
-	assert.match(html(), /open on the canvas\. Nothing was deployed/);
+	assert.match(html(), /open on the canvas/);
+	assert.match(html(), /NSG Regional Binding/);
+	assert.doesNotMatch(html(), /Same region match/, 'before-state must never leak after-only spoilers');
 	await flow.action('studySubmit', undefined, { answer: { type: 'options', ids: ['A'] } });
 	assert.match(html(), /Build it on the canvas/);
 	await flow.action('studyBuild', undefined);
-	assert.deepEqual(built.map(lab => [lab.name.startsWith('AZ-104'), /association"/.test(lab.code)]), [[true, false], [true, true]]);
+	assert.deepEqual(built.map(b => b.shown), [false, true]);
 	await flow.action('studyNext', undefined);
-	assert.doesNotMatch(html(), /on the canvas/);
+	assert.match(html(), /See it on the canvas/, 'universal scenario builder is available on every question');
 });
 
 test('an exam gives no hints, no tutor and no answers until it is finished', async () => {
@@ -162,7 +183,6 @@ test('what goes wrong is said on the page', async () => {
 	assert.match(gone.html(), /The CloudForge service did not answer\./);
 	const none = setup({ model: () => undefined, architecture: () => ({ name: 'Shop', addresses: ['azurerm_subnet.app'], relations: [] }) });
 	await none.flow.open();
-	assert.match(none.html(), /data-action="configureModels"/);
 	await none.flow.action('studyWrite', undefined, { source: 'architecture' });
 	assert.match(none.html(), /Connect a model first/);
 	const cancelled = setup({ importFile: async () => undefined });
@@ -179,7 +199,6 @@ const writing = (over: Partial<StudyHost> = {}, answer = fakeWriter()) => {
 test('new questions are written, checked, saved with their proof and opened', async () => {
 	const s = writing();
 	await s.flow.open();
-	assert.match(s.html(), /New questions, written by AI/);
 	assert.doesNotMatch(s.html(), /CloudForge's own|written by CloudForge/i);
 	await s.flow.action('studyWrite', undefined, { source: 'exam:az-104', topic: '', count: '10', level: 'exam' });
 	assert.equal(s.asked.length, 4, 'two times five, each looked at again');
@@ -258,15 +277,13 @@ test('questions found in a document stay for saving when new ones are written fr
 	assert.equal(found.state.screen.at, 'home');
 });
 
-test('the old built-in questions are not shown, and go only when asked', async () => {
+test('the old built-in questions are never shown on the Learning Home screen', async () => {
 	const service = fakeStudy();
 	const { importId } = service({ op: 'importText', name: 'Written by CloudForge', text: JSON.stringify({ questions: [OTHER] }) }) as { importId: string };
 	service({ op: 'saveImport', importId, name: 'CloudForge questions: AZ-104' });
 	const s = setup({ call: async (op, params) => service({ op, ...params }) as never });
 	await s.flow.open();
 	assert.doesNotMatch(s.html(), /CloudForge questions: AZ-104/);
-	assert.match(s.html(), /Remove them/);
 	await s.flow.action('studyRemoveOld', undefined);
 	assert.equal(s.log.confirmed.length, 1);
-	assert.doesNotMatch(s.html(), /Remove them/);
 });

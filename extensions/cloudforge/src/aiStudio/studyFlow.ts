@@ -10,7 +10,6 @@
 
 import { asData } from '../learning/asData.ts';
 import { conceptHints, findConcept, solve, wordHint } from '../learning/conceptRules.ts';
-import { labConcept } from '../learning/studyLab.ts';
 import { agreed, BATCH, keyOf, MAX_WRITTEN, onlyKnown, pickShapes, pickSubject, readWritten, secondLookPrompt, writePrompt, writtenDocument, type Assignment, type Level, type Written } from '../learning/questionWriter.ts';
 import { parseAgentQuiz, parseQuizSource, shuffled, type QuizQuestion, type QuizSource } from '../learning/quiz.ts';
 import {
@@ -18,6 +17,9 @@ import {
 	type BankQuestions, type Certification, type CertificationProgress, type ImportState, type SessionSummary, type StudyAnswer, type StudyBank, type StudyItem, type StudyMode, type StudyPick, type StudyProfile, type StudyQuestion, type StudySession
 } from '../learning/study.ts';
 import { checkPrompt, readCheck, type Page } from '../learning/studyCheck.ts';
+import { rescueImportBatch, type RescueCandidate } from '../learning/studyImportRescue.ts';
+import type { SavedScenarioSummary } from '../learningWorkbench/learningSidebarView.ts';
+import type { ScenarioPackage } from '../learningWorkbench/scenarioBuilder.ts';
 
 export interface StudyHost {
 	/** One `study` request. Rejects with a sentence a person can read. */
@@ -36,8 +38,12 @@ export interface StudyHost {
 	lab(template: string): Promise<{ readonly name: string; readonly about: string; readonly exam?: string } | undefined>;
 	/** Sends a message to the chat beside the question. */
 	tutor(message: string): Promise<void>;
-	/** Builds a practice architecture from the question on the canvas, with the answer in it once that was shown. False when nothing was built. */
-	build?(question: StudyQuestion, shown: boolean, exam?: string): Promise<boolean>;
+	/** Builds an interactive sandbox scenario (Clue Map -> Solution Lab) from ANY cloud question. */
+	build?(question: StudyQuestion, shown: boolean, exam?: string, bankId?: string): Promise<ScenarioPackage | boolean>;
+	/** Opens or switches the materialized sandbox scenario canvas in place. */
+	openScenario?(scenario: ScenarioPackage, state: 'before' | 'after'): Promise<void>;
+	/** Focuses a Terraform resource address inside the open scenario canvas. */
+	focusScenarioResource?(address: string): Promise<void>;
 	profile(): unknown;
 	saveProfile(profile: StudyProfile): void;
 	/** What was open, kept for after a restart. */
@@ -77,6 +83,27 @@ export type Screen =
 	/** `index` is -1 for the results. */
 	| { readonly at: 'session'; readonly session: StudySession; readonly index: number };
 
+export interface StudySearchHit {
+	readonly id: string;
+	readonly bankId: string;
+	readonly bankName: string;
+	readonly certification?: string;
+	readonly kind: string;
+	readonly text: string;
+	readonly scenario: string;
+	readonly domain?: string;
+	readonly number?: string;
+	readonly page?: number;
+	readonly score: number;
+	readonly seen: number;
+	readonly lastRight: boolean;
+	readonly flagged: boolean;
+	readonly bookmarked: boolean;
+	readonly hasScenario: boolean;
+}
+
+export type LearningSearchFilter = 'all' | 'weak' | 'bookmarked' | 'scenario';
+
 export interface StudyState {
 	readonly screen: Screen;
 	readonly busy?: { readonly text: string; readonly stop: boolean };
@@ -100,6 +127,13 @@ export interface StudyState {
 	readonly canBuild: boolean;
 	readonly pictures: ReadonlyMap<string, string>;
 	readonly pages?: readonly Page[];
+	readonly searchQuery?: string;
+	readonly searchFilter?: LearningSearchFilter;
+	readonly searchResults?: readonly StudySearchHit[];
+	readonly scenarios?: readonly SavedScenarioSummary[];
+	readonly activeScenario?: ScenarioPackage;
+	readonly scenarioState?: 'before' | 'after';
+	readonly scenarioRevealed?: boolean;
 }
 
 const POLL_MS = 400;
@@ -144,6 +178,13 @@ export class StudyFlow {
 	private readonly drafts = new Map<string, { answer?: StudyAnswer; sure?: number }>();
 	private readonly pictures = new Map<string, string>();
 	private readonly found = new Map<string, readonly Page[]>();
+	private searchQuery = '';
+	private searchFilter: LearningSearchFilter = 'all';
+	private searchResults: readonly StudySearchHit[] = [];
+	private scenarios: readonly SavedScenarioSummary[] = [];
+	private activeScenario: ScenarioPackage | undefined;
+	private scenarioState: 'before' | 'after' = 'before';
+	private scenarioRevealed = false;
 	/** Requests that change a session go one after another, so a quick second click never overtakes the first. */
 	private turn: Promise<unknown> = Promise.resolve();
 	private readonly host: StudyHost;
@@ -164,8 +205,15 @@ export class StudyFlow {
 			draftAnswer: this.drafts.get(this.draftKey)?.answer ?? item?.answer ?? undefined,
 			sure: this.drafts.get(this.draftKey)?.sure ?? item?.sure ?? undefined,
 			hints: item ? hints.slice(0, item.hints) : [], canHint: !!item && this.canHint(item, hints),
-			canBuild: !!this.host.build && !!item?.question && !!labConcept(item.question),
-			pictures: this.pictures, pages: item ? this.found.get(place(item)) : undefined
+			canBuild: !!this.host.build && !!item?.question,
+			pictures: this.pictures, pages: item ? this.found.get(place(item)) : undefined,
+			searchQuery: this.searchQuery,
+			searchFilter: this.searchFilter,
+			searchResults: this.searchResults,
+			scenarios: this.scenarios,
+			activeScenario: this.activeScenario,
+			scenarioState: this.scenarioState,
+			scenarioRevealed: this.scenarioRevealed || !!item?.shown
 		};
 	}
 
@@ -220,14 +268,16 @@ export class StudyFlow {
 	}
 
 	private async refresh(): Promise<void> {
-		const [banks, sessions, progress, certifications] = await Promise.all([
+		const [banks, sessions, progress, certifications, scenariosRes] = await Promise.all([
 			this.host.call<{ banks: StudyBank[] }>('banks'), this.host.call<{ sessions: SessionSummary[] }>('sessions'),
 			this.host.call<{ certifications: CertificationProgress[] }>('progress'),
-			this.certifications.length ? undefined : this.host.call<Certification[]>('certifications')
+			this.certifications.length ? undefined : this.host.call<Certification[]>('certifications'),
+			this.host.call<{ scenarios: SavedScenarioSummary[] }>('listScenarios', {}).catch(() => ({ scenarios: [] }))
 		]);
 		this.banks = banks.banks;
 		this.sessions = sessions.sessions;
 		this.progress = progress.certifications;
+		this.scenarios = Array.isArray(scenariosRes?.scenarios) ? scenariosRes.scenarios : [];
 		if (certifications) { this.certifications = certifications; }
 	}
 
@@ -614,12 +664,135 @@ export class StudyFlow {
 
 	// ----- actions from the page
 
+	private async runSearch(query: string, filter: LearningSearchFilter): Promise<void> {
+		this.searchQuery = query.trim();
+		this.searchFilter = filter;
+		if (!this.searchQuery && filter === 'all') {
+			this.searchResults = [];
+			this.host.changed();
+			return;
+		}
+		await this.run(undefined, async () => {
+			const reply = await this.host.call<{ results?: StudySearchHit[] }>('searchQuestions', {
+				query: this.searchQuery,
+				onlyWeak: filter === 'weak',
+				onlyBookmarked: filter === 'bookmarked',
+				hasScenario: filter === 'scenario',
+				limit: 30
+			});
+			this.searchResults = Array.isArray(reply?.results) ? reply.results : [];
+		});
+	}
+
+	private async rescueImport(draft: Draft): Promise<void> {
+		if (!this.host.model()) {
+			this.problem = 'Connect an AI model first to run Vision exhibit rescue.';
+			this.host.changed();
+			return;
+		}
+		await this.run('Inspecting flagged questions and exhibit images with AI…', async signal => {
+			const candidates: RescueCandidate[] = [];
+			for (const question of draft.questions) {
+				const exhibits: { fileName: string; mimeType: string; dataBase64: string }[] = [];
+				for (const fig of question.figures) {
+					if (!fig.file) { continue; }
+					const loaded = await this.host.call<{ mimeType: string; data: string }>('importFigure', { importId: draft.importId, name: fig.file }).catch(() => undefined);
+					if (loaded?.data) {
+						exhibits.push({ fileName: fig.file, mimeType: loaded.mimeType || 'image/png', dataBase64: loaded.data });
+					}
+				}
+				candidates.push({
+					question,
+					...(exhibits.length ? { exhibits } : {}),
+					userEdited: !!draft.changes.get(question.id)?.question
+				});
+			}
+			const patches = await rescueImportBatch(
+				candidates,
+				async call => this.host.ask(call.prompt, signal),
+				{
+					isCancelled: () => signal.aborted,
+					onProgress: p => {
+						this.busy = { text: `AI rescue: ${p.done} of ${p.total} (${p.rescued} improved)…`, stop: true };
+						this.host.changed();
+					}
+				}
+			);
+			const nextChanges = new Map(draft.changes);
+			for (const patch of patches) {
+				const orig = draft.questions.find(q => q.id === patch.id);
+				if (!orig) { continue; }
+				const updated: StudyQuestion = {
+					...orig,
+					...(patch.prompt ? { prompt: patch.prompt } : {}),
+					...(patch.scenario ? { scenario: patch.scenario } : {}),
+					...(patch.tables ? { tables: patch.tables.map(t => ({ header: [...t.header], rows: t.rows.map(r => [...r]) })) } : {}),
+					...(patch.options ? { options: patch.options.map(o => ({ ...o })) } : {}),
+					...(patch.statements ? { statements: patch.statements.map(s => ({ ...s })) } : {}),
+					confidence: patch.confidence === 'high' ? 95 : patch.confidence === 'medium' ? 80 : orig.confidence
+				};
+				nextChanges.set(patch.id, { ...nextChanges.get(patch.id), question: updated });
+			}
+			if (this.screen.at === 'review' && this.screen.draft.importId === draft.importId) {
+				this.screen = { at: 'review', draft: { ...this.screen.draft, changes: nextChanges } };
+			}
+			this.done = patches.length
+				? `AI rescue improved ${patches.length} question${patches.length === 1 ? '' : 's'}. Review and save when ready.`
+				: 'No flagged questions needed AI rescue.';
+		}, true);
+	}
+
 	async action(action: string, id: string | undefined, fields: Fields = {}, answer?: unknown): Promise<void> {
 		const { screen } = this;
+		if (action === 'learningSearch') {
+			await this.runSearch(typeof answer === 'string' ? answer : str(fields.search, 300), this.searchFilter);
+			return;
+		}
+		if (action === 'learningFilter') {
+			const next: LearningSearchFilter = id === 'weak' || id === 'bookmarked' || id === 'scenario' ? id : 'all';
+			await this.runSearch(this.searchQuery, next);
+			return;
+		}
+		if (action === 'studyRescueImport' && screen.at === 'review') {
+			await this.rescueImport(screen.draft);
+			return;
+		}
+		if (action === 'scenarioState' && this.activeScenario) {
+			const nextState: 'before' | 'after' = (answer === 'after' || id === 'after') && (this.scenarioRevealed || this.item?.shown) ? 'after' : 'before';
+			this.scenarioState = nextState;
+			await this.host.openScenario?.(this.activeScenario, nextState);
+			this.host.changed();
+			return;
+		}
+		if (action === 'scenarioReveal' && this.activeScenario) {
+			this.scenarioRevealed = true;
+			this.host.changed();
+			return;
+		}
+		if (action === 'scenarioOpenCanvas' && this.activeScenario) {
+			await this.host.openScenario?.(this.activeScenario, this.scenarioRevealed ? this.scenarioState : 'before');
+			return;
+		}
+		if (action === 'scenarioFocus' && typeof answer === 'string') {
+			await this.host.focusScenarioResource?.(answer);
+			return;
+		}
+		if (action === 'scenarioOpenSaved' && id) {
+			await this.run('Opening saved scenario…', async () => {
+				const loaded = await this.host.call<{ scenario?: ScenarioPackage | null }>('getScenario', { scenarioId: id });
+				if (!loaded?.scenario) { throw new Error('That saved scenario could not be found.'); }
+				this.activeScenario = loaded.scenario;
+				this.scenarioState = 'before';
+				this.scenarioRevealed = false;
+				await this.host.openScenario?.(loaded.scenario, 'before');
+				this.done = `Opened saved scenario "${loaded.scenario.title}" on the canvas.`;
+			});
+			return;
+		}
 		if (screen.at === 'session' && await this.inSession(screen, action, id, fields, answer)) { return; }
 		if (screen.at === 'review' && await this.inReview(screen.draft, action, id, fields)) { return; }
 		switch (action) {
-			case 'studyHome': this.done = undefined; return this.run(undefined, () => this.home());
+			case 'studyHome': this.done = undefined; this.activeScenario = undefined; return this.run(undefined, () => this.home());
 			case 'studyProfile': this.go({ at: 'profile' }); break;
 			case 'studySaveProfile': this.host.saveProfile(parseProfile(fields, this.certifications)); this.go({ at: 'home' }); this.done = 'Saved. The tutor knows this from now on.'; break;
 			case 'studyImport': {
@@ -813,8 +986,17 @@ export class StudyFlow {
 			}
 			case 'studyBuild':
 				if (exam && !session.finishedAt) { return true; }
-				await this.run('Building the practice architecture…', async () => {
-					if (await this.host.build?.(question, item.shown, session.certification?.toUpperCase())) { this.done = 'The practice architecture is open on the canvas. Nothing was deployed.'; }
+				await this.run('Building interactive Clue Map on the canvas…', async () => {
+					const built = await this.host.build?.(question, item.shown, session.certification?.toUpperCase(), item.bankId);
+					if (built && typeof built === 'object') {
+						this.activeScenario = built;
+						this.scenarioState = item.shown ? 'after' : 'before';
+						this.scenarioRevealed = item.shown;
+						this.done = `Interactive scenario "${built.title}" is open on the canvas (isolated sandbox — nothing deployed).`;
+						await this.refresh();
+					} else if (built === true) {
+						this.done = 'The interactive scenario is open on the canvas. Nothing was deployed.';
+					}
 				});
 				return true;
 			default: return false;

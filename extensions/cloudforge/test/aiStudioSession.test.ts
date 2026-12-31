@@ -737,46 +737,33 @@ test('a long conversation sends only what is new', async () => {
 	s.studio.dispose();
 });
 
-test('a lab gets new questions in the Quiz tab, the tutor gets the question without its answer, and both are there after a restart', async () => {
+test('quiz actions in AI Studio route to the dedicated Learning Studio workbench instead of an embedded Quiz tab', async () => {
+	const opened: string[] = [];
+	commands.set('cloudforge.learning.open', () => { opened.push('open'); });
+	commands.set('cloudforge.learning.pasteQuestion', (text?: unknown) => { opened.push(`paste:${String(text ?? '')}`); });
 	const s = await open();
 	await commands.get('cloudforge.aiStudio.labAdded')!('arch', { id: 'cloudforge.azure.lab-vault', name: 'Lab: Vault' });
 	await s.until('the quiz is offered', () => s.text().includes('Quiz me on Lab: Vault'));
 	s.say({ type: 'action', action: 'quizLab', id: 'cloudforge.azure.lab-vault' });
-	await s.until('the quiz opens', () => s.quizText().includes('1 of 5'));
-	assert.doesNotMatch(s.quizText(), /The rule decides/, 'the reason is held back');
-	await s.chat('help me');
-	assert.match(engine.prompts[0].text, /What do you do\?[^]*Do not tell me which option is right or wrong/);
-	assert.doesNotMatch(engine.prompts[0].text, /The rule decides|right answer is/i);
-	assert.doesNotMatch(s.text(), /Do not tell me which option/, 'what CloudForge adds is not shown as the person\'s words');
-	await s.chat('and now?');
-	assert.match(engine.prompts[1].text, /is the same as before/);
-	assert.ok(engine.prompts[1].text.length < 400, 'the question is not sent again');
-	s.say({ type: 'action', action: 'studyReveal' });
-	await s.until('the answer shows', () => s.quizText().includes('The rule decides'));
-	await s.chat('explain');
-	assert.match(engine.prompts[2].text, /The right answer is: .*\bright\b[^]*The rule decides/);
-	s.say({ type: 'tab', text: 'chat' });
+	await s.until('Learning Studio opens', () => opened.includes('open'));
+	assert.equal(s.quizText(), '', 'AI Studio no longer hosts an embedded Quiz tab');
 	await s.chat('Thanks');
-	assert.match(engine.prompts[3].text, /^Thanks\n[^]*azurerm_subnet\.app/, 'on the Chat tab the architecture goes along');
+	assert.match(engine.prompts[0].text, /^Thanks\n[^]*azurerm_subnet\.app/, 'on the Chat view the architecture goes along');
 	await s.chat('Thanks');
-	assert.equal(engine.prompts[4].text, 'Thanks', 'and only once while it stays the same');
+	assert.equal(engine.prompts[1].text, 'Thanks', 'and only once while it stays the same');
 	s.studio.dispose();
-	const again = await open(s.workspaceState);
-	await again.until('the last chat is offered', () => again.text().includes('Continue: help me'));
-	again.say({ type: 'tab', text: 'study' });
-	await again.until('the quiz is still open', () => again.quizText().includes('1 of 5'));
-	again.studio.dispose();
 });
 
-test('a quiz the Teach agent writes opens once, in the Quiz tab', async () => {
+test('a quiz file written by Teach consumes the handoff file and opens Learning Studio', async () => {
+	let opened = 0;
+	commands.set('cloudforge.learning.open', () => { opened++; });
 	const s = await open();
 	await s.chat('quiz me');
 	const file = join(s.storage, 'agent', 'comments', 'arch.quiz.json');
 	const question = { question: 'Why a subnet?', options: ['Private range', 'Public range'], answer: 0, why: 'It is private.' };
-	writeFileSync(file + '.tmp', JSON.stringify({ version: 1, title: 'Subnets', author: 'Teach', questions: [question, { ...question, answer: 7 }] }));
+	writeFileSync(file + '.tmp', JSON.stringify({ version: 1, title: 'Subnets', author: 'Teach', questions: [question] }));
 	renameSync(file + '.tmp', file);
-	await s.until('the quiz opens', () => s.quizText().includes('1 of 1') && s.quizText().includes('Why a subnet?'));
-	assert.match(s.quizText(), /Written by Teach from your architecture; it can be wrong/);
+	await s.until('Learning Studio opens', () => opened >= 1);
 	assert.match(s.text(), /Answer to quiz me/);
 	assert.equal(existsSync(file), false);
 	s.studio.dispose();

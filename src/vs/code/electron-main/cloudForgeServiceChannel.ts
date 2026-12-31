@@ -93,10 +93,11 @@ const cloudForgeMethods: ReadonlySet<string> = new Set<CloudForgeServiceMethod>(
 	'getArchitectureHistory', 'getHistoryRevision', 'readHistoryFile', 'readHistoryCanvas', 'compareHistoryRevisions', 'recordHistoryRevision', 'nameHistoryRevision', 'planHistoryRestore', 'applyHistoryRestore', 'recoverHistoryRestore', 'verifyArchitectureHistory', 'planHistoryCleanup', 'applyHistoryCleanup'
 ]);
 
-/** What Quiz Studio can ask for in one `study` request. */
+/** What Learning Studio can ask for in one `study` request. */
 const studyOperations: ReadonlySet<string> = new Set([
-	'certifications', 'importText', 'readImport', 'importKeys', 'importPassages', 'cancelImport', 'saveImport', 'banks', 'deleteBank', 'questions', 'question', 'editQuestion', 'deleteQuestion', 'figure', 'check',
-	'startSession', 'sessions', 'session', 'answer', 'flag', 'hint', 'reveal', 'finish', 'progress', 'remember'
+	'certifications', 'importText', 'readImport', 'importKeys', 'importPassages', 'importFigure', 'cancelImport', 'saveImport', 'banks', 'deleteBank', 'questions', 'question', 'editQuestion', 'deleteQuestion', 'figure', 'check',
+	'startSession', 'sessions', 'session', 'answer', 'flag', 'hint', 'reveal', 'finish', 'progress', 'remember',
+	'searchQuestions', 'saveScenario', 'listScenarios', 'getScenario', 'deleteScenario', 'listExhibits', 'saveExhibit', 'validateScenarioHcl', 'materializeScenario'
 ]);
 /** Below the service's own limit of 2 MiB for a request. */
 const maxStudyRequestChars = 1_500_000;

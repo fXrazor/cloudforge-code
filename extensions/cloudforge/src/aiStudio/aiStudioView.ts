@@ -17,7 +17,6 @@ import { TABS_CSS } from './agentsView.ts';
 import { PLACES_CSS, PLACES_SCRIPT, renderPlaces, type Places } from './placesView.ts';
 import { ASIDE_CSS, ASIDE_SCRIPT } from './contextView.ts';
 import { CHOICES_CSS, CHOICES_HTML, CHOICES_SCRIPT } from './chatPickers.ts';
-import { STUDY_CSS, STUDY_HTML, STUDY_SCRIPT } from './studyPage.ts';
 import { changeWarning, MAX_PICTURES, stepsText, thoughtText, toolLabel, toolSubject, type StepsItem, type StudioItem } from './aiStudioModel.ts';
 
 export type EngineStatus =
@@ -179,7 +178,7 @@ export function renderWaiting(text: string, since: number): string {
 
 /** What to do next with a pasted exam question. */
 export function renderExamSteps(steps: readonly { readonly id: string; readonly label: string }[]): string {
-	return steps.length ? `<div class="chips" role="group" aria-label="Next with this question">${steps.map(step => `<button class="chip" data-action="examStep" data-id="${escapeHtml(step.id)}">${escapeHtml(step.label)}</button>`).join('')}<button class="chip" data-action="studyPasted">Study it in the Quiz tab</button></div>` : '';
+	return steps.length ? `<div class="chips" role="group" aria-label="Next with this question">${steps.map(step => `<button class="chip" data-action="examStep" data-id="${escapeHtml(step.id)}">${escapeHtml(step.label)}</button>`).join('')}<button class="chip" data-action="studyPasted">Open in Learning Studio</button></div>` : '';
 }
 
 /** What the menu of the open chat offers. The same words work after "/" in the message box. */
@@ -528,21 +527,18 @@ details.comments ul { list-style: none; margin: 6px 0; padding: 0; display: flex
 .pick-icon { flex: none; width: 14px; height: 14px; display: inline-grid; place-items: center; opacity: 0.85; }
 .pick-icon:empty { display: none; }
 .pick-icon svg { width: 14px; height: 14px; }
-${TABS_CSS}${CODE_CSS}${STUDY_CSS}${PLACES_CSS}${ASIDE_CSS}${CHOICES_CSS}</style>
+${TABS_CSS}${CODE_CSS}${PLACES_CSS}${ASIDE_CSS}${CHOICES_CSS}</style>
 </head>
 <body>
 <div class="tabs" role="tablist" aria-label="AI Studio">
-	<button role="tab" id="tab-chat" data-tab="chat" aria-controls="chat">Chat</button>
-	<button role="tab" id="tab-study" data-tab="study" aria-controls="study">Quiz</button>
+	<button role="tab" id="tab-chat" data-tab="chat" aria-controls="chat" aria-selected="true" tabindex="0">Chat</button>
 	<span class="grow"></span>
 	<button id="new" class="icon-btn" data-action="new" title="New chat" aria-label="New chat"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg></button>
 	<button id="history" class="icon-btn" aria-pressed="false" title="Chats" aria-label="Chats"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 8a5.5 5.5 0 1 0 1.8-4.1L2.5 5.5M2.5 2.5v3h3M8 5v3.2l2 1.3"/></svg></button>
 	<button class="icon-btn" data-action="agentsWindow" title="CloudForge Agents: several agents side by side, in a window of their own" aria-label="Open CloudForge Agents"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 2.5h4.5v4.5H2.5zM9 2.5h4.5v4.5H9zM2.5 9h4.5v4.5H2.5zM9 9h4.5v4.5H9z"/></svg></button>
 	<button class="icon-btn" data-action="more" title="More" aria-label="More"><svg viewBox="0 0 16 16" aria-hidden="true"><path stroke-width="2.4" d="M3.5 8h.01M8 8h.01M12.5 8h.01"/></svg></button>
-	<button id="tutorToggle" aria-pressed="false" hidden>Tutor</button>
 </div>
 <div class="panes">
-${STUDY_HTML}
 <div id="chat" role="tabpanel" aria-labelledby="tab-chat">
 <section id="list" aria-label="Chats" hidden></section>
 <div class="talk">
@@ -625,11 +621,11 @@ ${PLACES_SCRIPT}	const draw = pane(() => thread);
 	if (saved && typeof saved.draft === 'string') { input.value = saved.draft; }
 	const remember = change => vscode.setState({ ...vscode.getState(), ...change });
 
-	// Tabs. Each place that shows AI Studio has its own, so the chat can stay in the side bar while a quiz has an editor.
+	// AI Studio focuses on Chat; Learning Studio lives in its own Activity Bar workbench.
 	const tabs = [...document.querySelectorAll('[role=tab]')];
-	let tab = saved && saved.tab === 'study' ? 'study' : 'chat';
+	let tab = 'chat';
 	function showTab(next, focus) {
-		tab = next;
+		tab = 'chat';
 		for (const item of tabs) {
 			const on = item.dataset.tab === tab;
 			item.setAttribute('aria-selected', String(on));
@@ -637,20 +633,32 @@ ${PLACES_SCRIPT}	const draw = pane(() => thread);
 			document.getElementById(item.dataset.tab).hidden = !on;
 			if (on && focus) { item.focus(); }
 		}
-		placeStudy(tab === 'study');
 		remember({ tab });
 		vscode.postMessage({ type: 'tab', text: tab });
 	}
-	for (const item of tabs) {
-		item.addEventListener('click', () => showTab(item.dataset.tab));
-		item.addEventListener('keydown', e => {
-			const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
-			if (step) { e.preventDefault(); showTab(tabs[(tabs.indexOf(item) + step + tabs.length) % tabs.length].dataset.tab, true); }
-		});
+	function fieldsOf(root) {
+		const out = {};
+		if (!root) { return out; }
+		for (const el of root.querySelectorAll('[data-field]')) {
+			const key = el.dataset.field;
+			if (!key) { continue; }
+			if (el.type === 'checkbox') {
+				if (el.hasAttribute('data-many')) {
+					if (!Array.isArray(out[key])) { out[key] = []; }
+					if (el.checked) { out[key].push(el.value); }
+				} else {
+					out[key] = el.checked;
+				}
+			} else if (el.type === 'radio') {
+				if (el.checked) { out[key] = el.value; }
+			} else {
+				out[key] = el.value;
+			}
+		}
+		return out;
 	}
 
 ${ASIDE_SCRIPT}
-${STUDY_SCRIPT}
 	thread.addEventListener('scroll', () => { stick = thread.scrollTop + thread.clientHeight >= thread.scrollHeight - 24; });
 	// "@" adds a page, a note or a resource to the message.
 	const mentions = document.getElementById('mentions'), addedRow = document.getElementById('added'), meter = document.getElementById('meter');
@@ -783,13 +791,11 @@ ${CHOICES_SCRIPT}
 		if (action === 'new') { showTab('chat'); }
 		if (action === 'new' || action === 'openChat') { leaveList(); }
 		if (action === 'suggest') { input.value = target.getAttribute('data-text') || ''; input.focus(); return; }
-		if (action === 'studySubmit') { clearTimeout(typing); act(action, undefined, picked()); return; }
-		if (action === 'studyAsk') { openTutor(); }
-		const fields = action.startsWith('study') || action === 'question' || action === 'sideAsk' ? fieldsOf(target.closest('[data-form]')) : undefined;
+		const fields = action === 'question' || action === 'sideAsk' ? fieldsOf(target.closest('[data-form]')) : undefined;
 		vscode.postMessage({ ...targetState, type: 'action', action, fields, id: target.getAttribute('data-id') || undefined, answer: target.getAttribute('data-answer') || undefined });
 		if (action === 'sideAsk') { const ask = document.getElementById('side-ask'); ask.value = ''; ask.focus(); }
 	});
-	document.getElementById('history').addEventListener('click', () => { if (tab !== 'chat') { showTab('chat'); if (!list.hidden) { return; } } toggleList(); });
+	document.getElementById('history').addEventListener('click', () => { toggleList(); });
 	// Enter in a question's own field sends that answer, as it does in the message box.
 	thread.addEventListener('keydown', e => {
 		const form = e.key === 'Enter' && !e.isComposing && e.target instanceof HTMLInputElement && e.target.type === 'text' && e.target.closest('.question');
@@ -799,7 +805,6 @@ ${CHOICES_SCRIPT}
 		const m = event.data;
 		if (!m) { return; }
 		if (m.type === 'tab') { showTab(m.tab); return; }
-		if (m.type === 'tutor') { openTutor(); return; }
 		if (m.type === 'focus') { showTab('chat'); input.focus(); return; }
 		if (m.type === 'list') { showTab('chat'); listHere = true; placeList(); return; }
 		if (m.type === 'prefill') { if (m.pictures && m.pictures.length && !shots.length) { shots = m.pictures; drawAdded(); } if (!input.value.trim()) { input.value = m.text || ''; remember({ draft: input.value, chat }); } input.focus(); return; }
@@ -811,7 +816,6 @@ ${CHOICES_SCRIPT}
 			document.getElementById('meterText').textContent = m.context.working ? 'Summing up…' : m.context.percent + '%'; document.getElementById('meterAbout').textContent = m.context.text; meter.querySelector('summary').title = m.context.text;
 			for (const button of meter.querySelectorAll('button:not([data-action="showContext"])')) { button.disabled = !!m.busy || !!m.context.working; }
 		}
-		if (m.study) { drawStudy(m.study); }
 		drawAside(m.aside); drawChats(m.list);
 		if (m.titleHtml !== shownTitle) { document.getElementById('title').innerHTML = shownTitle = m.titleHtml; }
 		atOnce = !!m.atOnce;

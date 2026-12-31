@@ -131,6 +131,8 @@ import { buildGuardedTerminalBanner, buildGuardedTerminalEnv, cloudTerminalDispl
 import { buildCloudOpsPanelHtml, buildInventoryDataBlock, formatCloudStatusBar, parseAwsComputeQuotasPayload, parseAwsSecretsPayload, parseAwsVpcsPayload, parseAzureComputeQuotasPayload, parseAzureKeyVaultsPayload, parseAzureResourceGroupsPayload, parseCloudOpsMessage, parseGcpComputeQuotasPayload, parseGcpNetworksPayload, parseGcpSecretsPayload, pickDefaultCloudAccount, type AwsComputeQuotasPayload, type AwsSecretsPayload, type AwsVpcsPayload, type AzureComputeQuotasPayload, type AzureKeyVaultsPayload, type AzureResourceGroupsPayload, type GcpComputeQuotasPayload, type GcpNetworksPayload, type GcpSecretsPayload } from './cloudOpsPanel';
 import { activateLearning } from './learning/learningPanel';
 import { activateAiStudio } from './aiStudio/aiStudio';
+import { LearningWorkbench } from './learningWorkbench/learningWorkbench';
+import { buildScenarioCanvasSnapshot } from './learningWorkbench/scenarioBuilder';
 import {
 	draftSaveErrorMessage,
 	formatEnginePlanReportText,
@@ -9638,7 +9640,7 @@ export function activate(context: ExtensionContext): void {
 	});
 
 	// Phase C: CloudForge AI Studio, the chat panel on CloudForge's own agent engine (Ctrl+Alt+I, chat icon).
-	context.subscriptions.push(activateAiStudio(context, {
+	const aiStudio = activateAiStudio(context, {
 		changes,
 		bindStudio: handler => { studioRequest = handler; },
 		bindCanvasAsk: handler => { canvasAsk = handler; },
@@ -9770,7 +9772,57 @@ export function activate(context: ExtensionContext): void {
 			});
 			return registered;
 		}
-	}));
+	});
+	context.subscriptions.push(aiStudio);
+
+	// Dedicated Learning Studio Workbench: Activity Bar container, full-screen Dashboard tab,
+	// SQLite `learning.db`, pure-Rust PDF/OCR ingestion, and isolated Question -> Canvas Scenarios.
+	const learningWorkbench = new LearningWorkbench(context, {
+		callService: (method, params) => callService(method, params ?? {}),
+		modelLabel: () => aiStudio.activeModelLabel(),
+		askModel: (prompt, signal) => aiStudio.askIsolatedModel(prompt, signal),
+		tutor: message => aiStudio.openStudyTutor(message),
+		async openSandboxCanvas(scenario, state, _folder, column) {
+			const snapshot = buildScenarioCanvasSnapshot(scenario, state);
+			await canvas.openIn(column, { workspaceId: snapshot.workspaceId, architectureId: snapshot.architectureId }, async () => {
+				canvas.show(snapshot, false);
+				return true;
+			});
+		},
+		async revealResource(address, scenario, state) {
+			const wanted = address.trim();
+			if (!wanted) { return false; }
+			if (scenario) {
+				const snapshot = buildScenarioCanvasSnapshot(scenario, state ?? 'before');
+				const lower = wanted.toLowerCase();
+				const match = snapshot.nodes.find(n => n.id === wanted || n.id.toLowerCase() === lower || n.name.toLowerCase() === lower);
+				if (match) {
+					canvas.revealNode(snapshot, match.id);
+					return true;
+				}
+			}
+			const graph = provider.getGraph();
+			if (!graph) { return false; }
+			const addressOf = (node: typeof graph.nodes[number]): string | undefined => {
+				if (node.kind === 'module') { return `module.${node.name}`; }
+				if (node.kind === 'data' && node.resourceType) { return `data.${node.resourceType}.${node.name}`; }
+				if (node.resourceType) { return `${node.resourceType}.${node.name}`; }
+				return undefined;
+			};
+			const lower = wanted.toLowerCase();
+			const match = graph.nodes.find(node => node.id === wanted || addressOf(node) === wanted || addressOf(node)?.toLowerCase() === lower);
+			if (!match) { return false; }
+			canvas.revealNode(toCanvasSnapshot(graph, currentArchitectureName), match.id);
+			return true;
+		}
+	});
+	context.subscriptions.push(
+		learningWorkbench,
+		window.registerWebviewViewProvider('cloudforge.learning.sidebar', learningWorkbench, { webviewOptions: { retainContextWhenHidden: true } }),
+		commands.registerCommand('cloudforge.learning.open', () => learningWorkbench.openDashboard()),
+		commands.registerCommand('cloudforge.learning.importPdf', () => learningWorkbench.importDocument()),
+		commands.registerCommand('cloudforge.learning.pasteQuestion', (text?: unknown) => learningWorkbench.pasteQuestion(typeof text === 'string' ? text : undefined))
+	);
 
 	// Local architecture linting (TFLint + Trivy); feeds Problems and Project panel error markers. TFLint
 	// also runs by itself after a change, when it is installed. Nothing is ever downloaded unasked.
