@@ -1,5 +1,9 @@
 # CloudForge Code OSS handoff
 
+## Governance policy studio and workflow studio, parked 31 December 2026
+
+Dale stopped this before any product code. The record is `docs/superpowers/specs/2026-12-31-governance-policy-studio-and-workflow-studio-design.md`. The grill was not answered. Two studios and one Governance editor are both still open. Do not build it until he reopens it. No installer. No webview rebuild.
+
 ## Raise Terraform "Organise files" threshold to 40 mixed-domain blocks and persist "Not now" across restarts, 31 December 2026
 
 Antigravity, merged on Dale's word: `cloudforge-code` PR #209 (branch `fXrazor/review-terraform-file-organization`). No installer built.
