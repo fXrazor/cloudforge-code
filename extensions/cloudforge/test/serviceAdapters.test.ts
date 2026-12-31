@@ -368,7 +368,7 @@ test('Stage 7 module inspection adapter and Webview requestModule validation san
 	assert.equal(parseWebviewMessage({ type: 'requestModule', modulePath: ['../outside'] }), undefined);
 	assert.equal(parseWebviewMessage({ type: 'requestModule', modulePath: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'] }), undefined);
 
-	const parsed = parseModuleInspection({
+	const evidence = {
 		workspaceId: 'ws-1',
 		architectureId: 'ws-1-arch-1',
 		sourceRevision: 'a'.repeat(64),
@@ -397,7 +397,17 @@ test('Stage 7 module inspection adapter and Webview requestModule validation san
 			edges: [{ from: 'node-2', to: 'node-1', kind: 'reference' }],
 			diagnostics: [],
 		},
-	}, 'Hub');
+	};
+	const parsed = parseModuleInspection(evidence, 'Hub');
+	assert.equal(parsed?.directBindings, undefined);
+	const binding = { input: 'resource_group_name', address: 'azurerm_virtual_network.vnet', path: 'resource_group_name' };
+	const updated = { ...evidence, directBindings: [binding] };
+	assert.deepEqual(parseModuleInspection(updated, 'Hub')?.directBindings, [binding]);
+	for (const bad of [{ input: 'undeclared' }, { address: 'module.sub' }, { path: '../other' }]) {
+		assert.equal(parseModuleInspection({ ...updated, directBindings: [{ ...binding, ...bad }] }, 'Hub'), undefined);
+	}
+	assert.equal(parseModuleInspection({ ...updated, moduleRevision: 'f'.repeat(64) }, 'Hub'), undefined);
+	assert.equal(parseModuleInspection({ ...updated, variables: [{ ...evidence.variables[0], sensitive: true }] }, 'Hub'), undefined);
 	assert.ok(parsed);
 	assert.equal(parsed.status, 'local');
 	assert.equal(parsed.variables.length, 1);

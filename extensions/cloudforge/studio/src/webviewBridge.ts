@@ -543,6 +543,8 @@ export interface HostModuleInspection {
 	readonly sourceKind: 'local' | 'registry' | 'git' | 'remote';
 	readonly source: string;
 	readonly moduleRevision?: string;
+	readonly callerRevision?: string;
+	readonly directBindings?: readonly { readonly input: string; readonly address: string; readonly path: string }[];
 	readonly passedInputs: readonly string[];
 	readonly variables: readonly HostModuleVariable[];
 	readonly outputs: readonly HostModuleOutput[];
