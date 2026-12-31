@@ -417,4 +417,43 @@ export function menuWord(state: EditorState): { sign: '/' | '@' | '[[' | ':'; wo
 }
 export const lineMarkdown = (doc: PageNode, pos: number) => { const node = doc.nodeAt(pos)!; return node.type === nodes.list_item ? pageMarkdown(nodes.doc.create(null, doc.resolve(pos).parent.type.create(null, node))) : markdownOf(node); };
 export const markdownOf = (node: PageNode) => node.isTextblock && node.type === nodes.paragraph ? writeText(runsOf(node)) : pageMarkdown(nodes.doc.create(null, node));
+
+// --- Dates & outline ------------------------------------------------------------------------------------------
+
+/** A stable, human-readable date the picker inserts into the page. */
+export const isoDate = (year: number, month: number, day: number) =>
+	new Date(year, month, day).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
+
+/** The days of a month as a full 7-column grid, padded with `null` at the start and end. */
+export const monthGrid = (year: number, month: number): (number | null)[] => {
+	const first = new Date(year, month, 1); const out: (number | null)[] = [];
+	for (let i = 0; i < first.getDay(); i++) { out.push(null); }
+	const days = new Date(year, month + 1, 0).getDate();
+	for (let d = 1; d <= days; d++) { out.push(d); }
+	while (out.length % 7 !== 0) { out.push(null); }
+	return out;
+};
+
+export interface TocHeading { readonly level: number; readonly text: string; readonly pos: number }
+export interface TocItem extends TocHeading { readonly children: TocItem[] }
+
+/** Headings at the top of the page (excluding quotes, callouts, toggles and lists). */
+export function headingNodes(doc: PageNode): TocHeading[] {
+	const out: TocHeading[] = [];
+	doc.forEach((node, pos) => { if (node.type === nodes.heading) { out.push({ level: node.attrs.level, text: node.textContent.trim(), pos }); } });
+	return out;
+}
+
+/** Nests headings under the closest shallower heading above them. */
+export function buildTocTree(headings: readonly TocHeading[]): TocItem[] {
+	const root: TocItem[] = []; const stack: TocItem[] = [];
+	for (const heading of headings) {
+		const item: TocItem = { ...heading, children: [] };
+		while (stack.length > 0 && stack[stack.length - 1].level >= heading.level) { stack.pop(); }
+		if (stack.length === 0) { root.push(item); } else { stack[stack.length - 1].children.push(item); }
+		stack.push(item);
+	}
+	return root;
+}
+
 export { NodeSelection };

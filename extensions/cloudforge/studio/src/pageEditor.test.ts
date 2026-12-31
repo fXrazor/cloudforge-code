@@ -11,7 +11,7 @@ import { moveLine } from './pageEditor/pageLines.ts';
 import { codeTokens } from './codeTokens.ts';
 import { pageDocument, pageMarkdown, pageSchema } from './pageEditor/pageSchema.ts';
 import { EditorState, TextSelection } from 'prosemirror-state';
-import { copiedText, deleteBlocks, duplicateBlocks, insertBlocks, moveBlock, pastedText, selectedBlocks, shiftBlocks, turnBlock, turnBlocks, type BlockKind } from './pageEditor/pagePlugins.ts';
+import { buildTocTree, copiedText, deleteBlocks, duplicateBlocks, headingNodes, insertBlocks, isoDate, monthGrid, moveBlock, pastedText, selectedBlocks, shiftBlocks, turnBlock, turnBlocks, type BlockKind } from './pageEditor/pagePlugins.ts';
 import { askedNow, askedPart, markAsked, pageAround, pagePart, withAnswer, wordChanges } from './pageEditor/pageHelp.ts';
 import { compareCells, editTable, newBoard, type TableEdit } from './pageEditor/tableEdits.ts';
 
@@ -129,4 +129,31 @@ test('Every colour has its rules in the style sheet, and is found by its name', 
 	const css = readFileSync(new URL('./styles.css', import.meta.url), 'utf8').replace(/\r/g, ''); assert.ok(css.includes(colourRules(false)) && css.includes(colourRules(true, '.theme-dark ')), 'Run colourRules again and paste what it writes'); assert.equal(markColours.length, 18);
 	assert.ok(findColours('text', 'blue').includes('sky')); assert.deepEqual(findColours('background', 'text'), []); assert.deepEqual(findColours('text', 'teal text'), ['teal']); assert.deepEqual(findColours('text', 'zz'), []);
 	for (const colour of markColours) { const text = `<span class="${colour}">a</span> <mark class="${colour}">b</mark>`; assert.equal(again(text), colour === 'yellow' ? '<span class="yellow">a</span> ==b==' : text); }
+});
+
+test('The date picker formats a stable date and builds a full 7-column month grid for every month', () => {
+	const written = isoDate(2026, 0, 5);
+	assert.equal(typeof written, 'string');
+	assert.match(written, /2026/);
+	assert.match(written, /5/);
+	for (let month = 0; month < 12; month++) {
+		const grid = monthGrid(2026, month);
+		assert.equal(grid.length % 7, 0, `month ${month} should pad to full weeks`);
+		const days = grid.filter((day): day is number => day !== null);
+		const expected = new Date(2026, month + 1, 0).getDate();
+		assert.deepEqual(days, Array.from({ length: expected }, (_, i) => i + 1));
+	}
+	assert.equal(monthGrid(2024, 1).filter((day): day is number => day !== null).length, 29, 'leap year February has 29 days');
+});
+
+test('The page outline nests headings in hierarchy and skips headings inside quotes or toggles', () => {
+	const doc = pageDocument('# Overview\n\n### Deep note\n\n## Network\n\n### Subnets\n\n> # Quoted\n\n<details open>\n<summary>Fold</summary>\n\n# Inside toggle\n\n</details>\n\n# Rollout');
+	const headings = headingNodes(doc);
+	assert.deepEqual(headings.map(item => [item.level, item.text]), [[1, 'Overview'], [3, 'Deep note'], [2, 'Network'], [3, 'Subnets'], [1, 'Rollout']]);
+	const tree = buildTocTree(headings);
+	assert.equal(tree.length, 2);
+	assert.equal(tree[0].text, 'Overview');
+	assert.deepEqual(tree[0].children.map(child => child.text), ['Deep note', 'Network']);
+	assert.deepEqual(tree[0].children[1].children.map(child => child.text), ['Subnets']);
+	assert.equal(tree[1].text, 'Rollout');
 });

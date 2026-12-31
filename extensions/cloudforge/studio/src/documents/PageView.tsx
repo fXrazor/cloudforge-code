@@ -69,7 +69,7 @@ function Page({ page }: { page: OpenPage }) {
 	opener.current = open;
 	// The outline and the contents mark the heading that is being read. One near the end cannot come up to the top, so there the one that was asked for counts.
 	const chosen = useRef(-1); const goToIndex = (index: number) => { chosen.current = index; if (place.current && atEnd(place.current)) { tellReading(); } return goTo(sheet => headingsIn(sheet)[index]); };
-	const [at, setAt] = useState(-1); const reading = useRef(-2); const tellReading = () => { const now = !place.current ? -1 : atEnd(place.current) && chosen.current >= 0 ? chosen.current : readingAt(place.current); if (now !== reading.current) { reading.current = now; setAt(now); post({ type: 'at', heading: now }); } };
+	const [at, setAt] = useState(-1); const [scrolled, setScrolled] = useState(false); const reading = useRef(-2); const tellReading = () => { const box = place.current?.querySelector('.page-scroll'); if (box) { setScrolled(box.scrollTop > 8); } const now = !place.current ? -1 : atEnd(place.current) && chosen.current >= 0 ? chosen.current : readingAt(place.current); if (now !== reading.current) { reading.current = now; setAt(now); post({ type: 'at', heading: now }); } };
 	useEffect(() => wanted && (wanted.action === 'heading' ? goToIndex(wanted.index) : goTo(sheet => lineIn(sheet, wanted.text, wanted.words))), [wanted]);
 	useEffect(() => { const again = () => { reading.current = -2; tellReading(); }; window.addEventListener('focus', again); return () => window.removeEventListener('focus', again); }, []);
 
@@ -82,7 +82,7 @@ function Page({ page }: { page: OpenPage }) {
 	const rename = (title: string) => { if (title.trim() && title.trim() !== page.title) { send(); post({ type: 'rename', title: title.trim() }); } };
 	const choices = [...new Set([...pageTypes.map(item => item.id), ...pages.map(item => item.type).filter(Boolean), type.id])];
 
-	return <main className="page-tab" ref={place} onKeyDown={event => {
+	return <main className={'page-tab' + (scrolled ? ' is-scrolled' : '')} ref={place} onKeyDown={event => {
 		const key = event.key.toLowerCase(); if (!(event.ctrlKey || event.metaKey)) { return; }
 		if (key === 's' && !event.shiftKey && !event.altKey) { event.preventDefault(); event.stopPropagation(); (document.activeElement as HTMLElement | null)?.matches('input, textarea') && (document.activeElement as HTMLElement).blur(); send(); post({ type: 'save' }); return; }
 		// The page editor has its own undo and formatting keys. VS Code would answer the same keys a second time.
@@ -92,7 +92,7 @@ function Page({ page }: { page: OpenPage }) {
 			<button type="button" className="tab-tool" aria-label="Give this page to AI Studio" title={type.id === 'work' ? 'Let AI Studio do this work' : 'Ask AI Studio about this page'} onClick={() => { send(); post({ type: 'ask' }); }}><Sparkles size={16}/></button><button type="button" className="tab-tool" aria-label="Send this page encrypted" title="Send this page as an encrypted file" disabled={!page.body.trim()} onClick={() => { send(); startSending(); }}><LockKeyhole size={16}/></button><button type="button" className="tab-tool" aria-label="Open as text" title="Open the Markdown text" onClick={() => { send(); post({ type: 'text' }); }}><FileCode2 size={16}/></button><i className="page-divide"/>{panes.map(([id, name, Icon]) => { const on = shown.includes(id); const label = (on ? 'Hide ' : 'Show ') + name; return <button key={id} type="button" className="tab-tool" aria-label={label} title={label} aria-pressed={on} onClick={() => { send(); post({ type: 'pane', pane: id }); }}><Icon size={16}/></button>; })}</header>
 		<div className="page-scroll" onScroll={tellReading} onWheel={() => { chosen.current = -1; }}><article className="page-sheet">
 			<div className="page-title">{type.id === 'permanent' && numberOf(page) && <span className="note-number" title="The number of this note">{numberOf(page)}</span>}
-				<input key={page.title} aria-label="Title" defaultValue={page.title} maxLength={200} disabled={page.readOnly} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur(); place.current?.querySelector<HTMLElement>('.page-text')?.focus(); } else if (event.key === 'Escape') { event.currentTarget.value = page.title; event.currentTarget.blur(); } }} onBlur={event => rename(event.target.value)}/></div>
+				<input key={page.title} aria-label="Title" placeholder="Untitled" defaultValue={page.title} maxLength={200} disabled={page.readOnly} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur(); place.current?.querySelector<HTMLElement>('.page-text')?.focus(); } else if (event.key === 'Escape') { event.currentTarget.value = page.title; event.currentTarget.blur(); } }} onBlur={event => rename(event.target.value)}/></div>
 			<PageProperties key={page.type} type={type.id} path={path} properties={page.properties} locked={page.readOnly} save={(key, value) => { send(); post({ type: 'property', key, ...(value === undefined ? {} : { value }) }); }}/>
 			{(type.id === 'work' || parts.length > 0) && <Parts parts={parts} name={nameOf(path)} locked={page.readOnly}/>}
 			{isNote(type.id) && <NoteStrip path={path} type={type.id} locked={page.readOnly} before={send}/>}

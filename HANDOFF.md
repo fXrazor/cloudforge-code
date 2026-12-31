@@ -1,5 +1,19 @@
 # CloudForge Code OSS handoff
 
+## Capacities-style Markdown Page Editor polish & Grok `lungfish` work pulled in, 31 December 2026
+
+Antigravity, branch `fXrazor/agents-create-arch-and-workbench-fixes` (Draft PR #206, worktree `E:\Orca\CloudForge-Code\wrasse`; not merged, no installer built). Pulled Grok's uncommitted page-editor work from `E:\Orca\CloudForge-Code\lungfish` cleanly onto the newer `wrasse` page editor (preserving `wrasse`'s `<details>`/`toggle_title` toggles, multi-block dock, floating text strip, columns, groups, and sticky `Contents` rail) and finished the Capacities-style editing and layout polish.
+
+- **Interactive Calendar Date Picker & `/outline` Heading Jumper (`studio/src/pageEditor/pagePlugins.ts`, `PageEditor.tsx`, `styles.css`):**
+  - Ported `isoDate` and `monthGrid` (padded on both ends so every month is always a full 7-column grid, including leap-year February) and wired **Choose a date…** into both `/` and `Insert → Date`.
+  - Floating `.page-date` calendar dialog supports prev/next month navigation, `Today` quick-pick, violet highlight for today, `Escape` / outside-click close, and returns focus cleanly to the editor after picking a date so typing continues immediately.
+  - Ported `headingNodes` + `buildTocTree` and added **Jump to heading…** (`/toc` / `/outline`) in `PageEditor` so headings can be navigated from the keyboard even inside canvas `DocPanel` and `DocumentView`, while `PageView` keeps its sticky `Contents` rail.
+- **Capacities-style Markdown blocks & page layout (`studio/src/styles.css`, `studio/src/documents/documents.css`, `studio/src/documents/PageView.tsx`):**
+  - Upgraded `.page-toggle` (editable and read-only `<details>`) with a hover-only rounded square arrow button, smooth triangle rotation (`prefers-reduced-motion` guarded), and a delicate 1px vertical thread line running down beside open toggle content.
+  - Replaced OS-native task checkboxes with custom 15×15 rounded empty-square checkboxes, top-aligned multi-line items (`align-items: flex-start`), hover border tint, and violet `#8B5CF6` checked fill with white SVG checkmark.
+  - Extended `[data-level="1".."6"]` heading hierarchy across all `.markdown` surfaces (`DocPanel`, `DocumentView`, `LinkPreview`, embeds) and refined inline code pills, callout cards, blockquotes, and `PageView`'s tinted type pill, `Untitled` title placeholder, scroll-triggered header hairline, and sticky right-hand `Contents` rail with a vertical guide line and 2px violet active indicator.
+- **Checks:** Studio `corepack pnpm run check` (`tsc --noEmit`, 0 errors), `node --test src/pageEditor.test.ts` (**20/20 pass** including all 12 months + leap year `monthGrid` and nested `buildTocTree`), full Studio test suite `corepack pnpm test` (**1,116/1,116 pass, 0 fail**), `node build.ts` (clean), and live Playwright Chromium verification of `documents.html` across dark mode, live toggle + calendar date picker pick-and-type focus flow, and wide light mode (`0` console/page errors, `0` horizontal overflow, `sticky` right-hand Contents verified visually). Not run: packaged Windows installer or interactive VS Code desktop GUI smoke.
+
 ## Standalone Learning Studio Workbench, Pure-Rust PDF/OCR + Vision Rescue, and Universal Question → Interactive Canvas Scenario Builder, 31 December 2026
 
 Antigravity, branch `fXrazor/agents-create-arch-and-workbench-fixes` (Draft PR #206, worktree `E:\Orca\CloudForge-Code\wrasse`), paired with `cloudforge-backend` branch `fXrazor/backend-next-wave` (Draft PR #93, worktree `E:\CFStage\backend-live-canvas-fix`; none merged, no installer built). Approved specs & checklists saved under `spec/learning-and-search-capability-map.md`, `spec/SPEC-*.md`, `tasks/learning-and-search-plan.md`, and `tasks/learning-and-search-todo.md`.
