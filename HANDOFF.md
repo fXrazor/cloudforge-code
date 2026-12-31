@@ -1,5 +1,14 @@
 # CloudForge Code OSS handoff
 
+## Phase 3 · Real local Terraform plans, editing and Undo
+
+Codex owns integration on codex/live-modules-m1. Desktop E:/CF-live-L1-f102cbc #207 from 06026650214 through 76b2a275aa5. Backend E:/CF-M1-service #92 from 532cb0b through 28e3e1d. Keep stacked drafts. No desktop launch, merge, installer, cloud resources, apply or destruction.
+
+- [x] Terraform 1.15.8 local plan and show -json in E:/CFStage/phase3-input-uses/plan-4y4h_130 with built-in terraform_data only, local child, backend disabled, refresh off, parallelism 1. Studio expression blocks, existing form projection and history generated lower(var.prefix), upper(var.prefix), then Undo restored lower. Injected these expressions into the test caller. The two enabled child inputs changed north → NORTH → north. Two unrelated root inputs stayed North and a disabled site stayed absent. This verifies planned values, not rollback of deployed infrastructure.
+- [x] Actual plan JSON ran through extracted engine_plan.rs parser in a single-job offline harness. Backend adds a regression test only. Desktop modulePlan.fixture.json holds structural rows only. Adapter and Studio tests cover indexed keys with dots, root copies and nested paths. App, DeployPanel, ResourceFields and modulePlan link unique current plan rows to the owning resource or caller form and the existing Workbench openSource route. Review edit history uses the existing Studio session history. Stale revisions, ambiguous matches, data and deletes do not redirect edits. Unsaved work can continue. Updated both expression-editor and check-before-deploying user guides.
+- [x] 110 focused Node checks (prior 96 plus modulePlan, deployCopy and deployChanges), 48 live-edit checks, 16 single-job Rust harness checks, isolated plan panel rendering and action callbacks, protocol fixtures, syntax transforms, rustfmt check and diff checks. Temporary harness and raw plan files stayed outside the repositories. No user project read or changed.
+- [ ] Next on a build host run paired full type and service checks, then exercise native editor navigation, concurrent edits, multi-file saves and Undo in a connected session. The real CLI, isolated Rust projection and Studio checks were separate, not a running packaged application. Keep arbitrary expressions in the caller source and never write plan output into child definitions.
+
 ## Phase 3 · Guided expressions, conditions and plan instances
 
 Codex owns integration on codex/live-modules-m1. CloudForge-Code E:/CF-live-L1-f102cbc draft #207 from dad6b4c0078 to 29ddfe7ef34. CloudForge-Backend E:/CF-M1-service draft #92 from 7c93b42 to 5c6826a. Keep stack intact. No merge, desktop launch, installer, public discovery or infrastructure actions.
