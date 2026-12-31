@@ -97,25 +97,26 @@ test('new resources follow the architecture file layout', () => {
 	assert.equal(newResourceFile(only(['a.tf', 'b.tf']), vm as never), 'main.tf');
 });
 
-test('a large file is advised and split by purpose; scope, modules and singletons stay', async () => {
-	const { organiseBlocks, proposeSplit, splitAdvice, organiseTargets } = await import('./projectFiles.ts');
+test('a large mixed-domain file is advised past 40 blocks and split by purpose; scope, modules, singletons and single-domain files stay quiet', async () => {
+	const { organiseBlocks, proposeSplit, shouldShowSplitAdvice, splitAdvice, organiseTargets, SPLIT_ADVICE_THRESHOLD, SPLIT_READVICE_GROWTH } = await import('./projectFiles.ts');
+	assert.equal(SPLIT_ADVICE_THRESHOLD, 40);
 	const node = (id: string, resourceType: string | null, name: string, kind = 'resource', sourceFile = 'main.tf') => ({ id, kind, resourceType, name, label: name, hasSource: true, sourceFile });
 	const nodes = [
 		node('rg', 'azurerm_resource_group', 'rg'),
-		...Array.from({ length: 6 }, (_, i) => node('net' + i, 'azurerm_subnet', 'snet' + i)),
+		...Array.from({ length: 20 }, (_, i) => node('net' + i, 'azurerm_subnet', 'snet' + i)),
 		node('vnet', 'azurerm_virtual_network', 'hub'),
-		...Array.from({ length: 5 }, (_, i) => node('vm' + i, 'azurerm_linux_virtual_machine', 'vm' + i)),
+		...Array.from({ length: 16 }, (_, i) => node('vm' + i, 'azurerm_linux_virtual_machine', 'vm' + i)),
 		node('kv', 'azurerm_key_vault', 'kv'),
 		node('mod', null, 'shared', 'module'),
 		node('law', 'azurerm_log_analytics_workspace', 'logs'),
 		node('cfg', 'azurerm_client_config', 'current', 'data'),
 	];
 	const blocks = organiseBlocks(sampleArchitecture(), nodes);
-	assert.equal(blocks.length, 17);
+	assert.equal(blocks.length, 42);
 	assert.ok(blocks.some(block => block.address === 'module.shared') && blocks.some(block => block.address === 'data.azurerm_client_config.current'));
 	const advice = splitAdvice(blocks);
 	assert.equal(advice?.fileName, 'main.tf');
-	assert.equal(advice?.count, 17);
+	assert.equal(advice?.count, 42);
 	const plan = proposeSplit(blocks, 'main.tf');
 	assert.equal(plan.get('azurerm_subnet.snet0'), 'network.tf');
 	assert.equal(plan.get('azurerm_virtual_network.hub'), 'network.tf');
@@ -127,6 +128,22 @@ test('a large file is advised and split by purpose; scope, modules and singleton
 	// An existing purpose file takes even a single block, under its own name.
 	const withFile = [...blocks, ...organiseBlocks(sampleArchitecture(), [node('x', 'azurerm_monitor_action_group', 'ag', 'resource', 'logging.tf')])];
 	assert.equal(proposeSplit(withFile, 'main.tf').get('azurerm_log_analytics_workspace.logs'), 'logging.tf');
-	assert.equal(splitAdvice(blocks.slice(0, 15)), undefined, 'at the threshold there is no advice');
+	assert.equal(splitAdvice(blocks.slice(0, 25)), undefined, '25 blocks does not trigger advice');
+	assert.equal(splitAdvice(blocks.slice(0, SPLIT_ADVICE_THRESHOLD)), undefined, 'at the 40-block threshold there is no advice');
+	// A dedicated single-domain root module (e.g. 42 networking blocks + 1 RG) does not nag to empty main.tf unless network.tf already exists.
+	const networkOnly = organiseBlocks(sampleArchitecture(), [
+		node('rg', 'azurerm_resource_group', 'rg'),
+		...Array.from({ length: 42 }, (_, i) => node('net' + i, 'azurerm_subnet', 'snet' + i)),
+	]);
+	assert.equal(splitAdvice(networkOnly), undefined, 'single-purpose root module stays in main.tf without nagging');
+	const networkWithExistingFile = [...networkOnly, ...organiseBlocks(sampleArchitecture(), [node('hub', 'azurerm_virtual_network', 'hub', 'resource', 'network.tf')])];
+	assert.equal(splitAdvice(networkWithExistingFile)?.fileName, 'main.tf', 'advises when that purpose file already exists');
+	const modulesPlusNetwork = [...networkOnly, ...organiseBlocks(sampleArchitecture(), [node('m1', null, 'app', 'module'), node('m2', null, 'db', 'module')])];
+	assert.equal(splitAdvice(modulesPlusNetwork)?.fileName, 'main.tf', 'advises extracting network.tf when main.tf also orchestrates modules');
+	// Dismissal keyed by fileName stays hidden across restarts until SPLIT_READVICE_GROWTH more blocks are added.
+	assert.equal(shouldShowSplitAdvice(advice, undefined), true);
+	assert.equal(shouldShowSplitAdvice(advice, { 'main.tf': 42 }), false);
+	assert.equal(shouldShowSplitAdvice({ fileName: 'main.tf', count: 42 + SPLIT_READVICE_GROWTH - 1 }, { 'main.tf': 42 }), false);
+	assert.equal(shouldShowSplitAdvice({ fileName: 'main.tf', count: 42 + SPLIT_READVICE_GROWTH }, { 'main.tf': 42 }), true);
 	assert.deepEqual(organiseTargets(blocks).slice(0, 3), ['main.tf', 'network.tf', 'compute.tf']);
 });

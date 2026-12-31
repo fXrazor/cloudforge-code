@@ -1564,6 +1564,7 @@ export function buildHostViewState(params: {
 	readonly viewports?: Partial<Record<'visual' | 'technical', HostViewport>>;
 	/** Graph presentation, persisted under its own key so pins never become design positions. */
 	readonly graph?: HostGraphViewState;
+	readonly organiseDismissed?: Readonly<Record<string, number>>;
 }): HostViewState {
 	const visualPositions: Record<string, HostPoint> = {};
 	const technicalPositions: Record<string, HostPoint> = {};
@@ -1621,6 +1622,7 @@ export function buildHostViewState(params: {
 		...(params.libraryProvider ? { libraryProvider: params.libraryProvider } : {}),
 		...(params.architecture.defaultRegions ? { defaultRegions: { ...params.architecture.defaultRegions } } : {}),
 		...(params.architecture.layoutOrigin ? { layoutOrigin: params.architecture.layoutOrigin } : {}),
+		...(params.organiseDismissed && Object.keys(params.organiseDismissed).length ? { organiseDismissed: { ...params.organiseDismissed } } : {}),
 	};
 }
 
