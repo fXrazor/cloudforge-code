@@ -2,7 +2,7 @@
 
 ## Studio header checks, 31 December 2026
 
-The floating Studio header keeps the revision, errors, inputs, and warnings on the bar with the architecture name. The name stays a short field and no longer stretches across the island. When the row is too narrow, those chips wrap onto the next line instead of drawing on top of the name, and the icon row drops under the title once it no longer fits. Below 1500px the resource list and the inspector are a little narrower. Below 1280px the panels sit lower so the second line does not cover them. The running Studio uses the built webview, so this shows after that bundle is rebuilt. No installer.
+The floating Studio header keeps the revision, errors, inputs, and warnings on the bar with the architecture name. The name stays a short field and no longer stretches across the island. When the row is too narrow, those chips wrap onto the next line instead of drawing on top of the name, and the icon row drops under the title once it no longer fits. Below 1500px the resource list and the inspector are a little narrower. Below 1280px the panels sit lower so the second line does not cover them. Merged to main: `cloudforge-code` #208. The running Studio uses the built webview, so this shows after that bundle is rebuilt. No installer.
 
 ## Fix live canvas bridge (`answerLiveCanvas`, AG-UI, Vision, Turn-1 DB snapshot, Free filter, and in-place Undo), 30 December 2026
 
