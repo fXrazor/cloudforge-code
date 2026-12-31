@@ -202,6 +202,24 @@ function readWorkbenchTheme(isHosted: boolean): 'light' | 'dark' {
 
 /** Smallest right panel width: the Code, Issues, History and Deploy tabs fit on one row. */
 const INSPECTOR_MIN_WIDTH = 440;
+const LIBRARY_MIN_WIDTH = 346;
+/** Matches the narrower panels in styles.css, below 1500px. */
+const NARROW_STUDIO_QUERY = '(max-width: 1500px)';
+const NARROW_LIBRARY_MIN = 260;
+const NARROW_INSPECTOR_MIN = 340;
+
+function useNarrowStudio(): boolean {
+	return useSyncExternalStore(
+		onStoreChange => {
+			if (typeof window === 'undefined' || !window.matchMedia) { return () => {}; }
+			const query = window.matchMedia(NARROW_STUDIO_QUERY);
+			query.addEventListener('change', onStoreChange);
+			return () => query.removeEventListener('change', onStoreChange);
+		},
+		() => typeof window !== 'undefined' && !!window.matchMedia?.(NARROW_STUDIO_QUERY)?.matches,
+		() => false,
+	);
+}
 
 export function Studio() {
 	const hostBridge = useMemo(() => createHostBridge(), []);
@@ -263,6 +281,9 @@ export function Studio() {
   const shapesOnly = useRef(false);
  function openShapes() { setComponentsOpen(false); setPatternsOpen(false); if (!shapesOpen || !libraryOpen) { shapesOnly.current = !libraryOpen; } setDetailTab('form'); setOverview(true); setLibraryOpen(true); setShapesOpen(true); }
 	const [inspectorOpen, setInspectorOpen] = useState(false);
+	const narrowStudio = useNarrowStudio();
+	const libraryMin = narrowStudio ? NARROW_LIBRARY_MIN : LIBRARY_MIN_WIDTH;
+	const inspectorMin = narrowStudio ? NARROW_INSPECTOR_MIN : INSPECTOR_MIN_WIDTH;
 	const [libraryWidth, setLibraryWidth] = useState(346);
 	const [inspectorWidth, setInspectorWidth] = useState(INSPECTOR_MIN_WIDTH);
  const [detailTab, setDetailTab] = useState<'form' | 'code' | 'issues' | 'deploy' | 'history'>('form');
@@ -3604,7 +3625,7 @@ export function Studio() {
 					onDesignAdd={(kind,caption,shape,icon) => {
 						const position = flow?.screenToFlowPosition({ x: innerWidth / 2, y: innerHeight / 2 });
 						if (position) { addItem(kind, position, caption, shape, icon); }
-					}} resizeHandle={<PaneResizeHandle side="library" width={libraryWidth} minimum={346} onCommit={setLibraryWidth} />} />
+					}} resizeHandle={<PaneResizeHandle side="library" width={libraryWidth} minimum={libraryMin} onCommit={setLibraryWidth} />} />
 				<div className="design-area">
 					<div className="canvas-shell">
 						{!libraryOpen && !centreShown && !presenting && !documentOpen && <div className="canvas-tools library-opener"><button type="button" aria-label="Open the left panel" title="Open the left panel" aria-controls="resource-library" aria-expanded={false} onClick={() => { setPatternsOpen(false); setLibraryOpen(true); }}><PanelLeft size={18} aria-hidden="true"/></button></div>}
@@ -3665,7 +3686,7 @@ export function Studio() {
 					</div>
 				</div>
 				<aside id="resource-inspector" className="inspector" aria-label="Resource inspector" hidden={!inspectorOpen || centreShown}>
-					<PaneResizeHandle side="inspector" width={resourceEditing ? detailsWidth : inspectorWidth} minimum={INSPECTOR_MIN_WIDTH} onCommit={resourceEditing ? setDetailsWidth : setInspectorWidth} />
+					<PaneResizeHandle side="inspector" width={resourceEditing ? detailsWidth : inspectorWidth} minimum={inspectorMin} onCommit={resourceEditing ? setDetailsWidth : setInspectorWidth} />
      <div className="inspector-switchbar" role="group" aria-label="Resource view">
       <button aria-label="Block view" title="Block view" aria-pressed={detailTab === 'form'} onClick={() => { setDetailTab('form'); if (!selected && inspectorCategory === 'resources') { setOverview(true); } }}><ListTree size={16}/></button>
       <button aria-label="Code view" title="Code view" aria-pressed={detailTab === 'code'} onClick={() => { setDetailTab('code'); if (inspectorCategory === 'resources') { setOverview(false); } }}><Code2 size={16}/></button>
