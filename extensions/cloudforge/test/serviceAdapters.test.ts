@@ -420,6 +420,12 @@ test('Stage 7 module inspection adapter and Webview requestModule validation san
 		{ ...projection, filter: 'a.b' }, { ...projection, separator: '/' }, { ...projection, raw: 'secret' }]) {
 		assert.equal(parseModuleInspection({ ...evidence, inputUses: [{ ...projected, projection: spec }] }, 'Hub'), undefined);
 	}
+	const rule = { key: 'field', member: 'name', transform: 'upper', conditions: ['enabled', 'hidden', '!', '&&'] };
+	const calculated = { ...projected, projection: rule };
+	assert.deepEqual(parseModuleInspection({ ...evidence, inputUses: [calculated] }, 'Hub')?.directBindings, [calculated]);
+	for (const bad of [{ transform: 'exec' }, { conditions: ['&&'] }, { conditions: ['a', 'b'] }, { conditions: ['password'] }, { conditions: ['a', ...Array(32).fill('!')] }]) {
+		assert.equal(parseModuleInspection({ ...evidence, inputUses: [{ ...calculated, projection: { ...rule, ...bad } }] }, 'Hub'), undefined);
+	}
 	const counted = { ...forward, mode: 'counted', count: 2 };
 	assert.deepEqual(parseModuleInspection({ ...evidence, inputUses: [counted] }, 'Hub')?.directBindings, [counted]);
 	for (const patch of [{ count: 0 }, { count: undefined }, { count: 33 }, { count: 2.5 }, { address: binding.address }, { mode: 'alias' }]) {

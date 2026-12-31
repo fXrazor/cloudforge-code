@@ -224,6 +224,15 @@ test('caller literals drive dynamic instances without evaluating defaults or exp
 	assert.deepEqual(affectedResources(reviewUses(paired, 'subnet')), ['api-1', 'api-2'].map(k => 'module.vm["' + k + '"].' + binding.address));
 	assert.ok(access(compound([{ name: 'a-b', zone: 'c' }, { name: 'a', zone: 'b-c' }])));
 	assert.match(access(compound([{ name: 'api' }])) ?? '', /unique keys/);
+	const filtered = { key: 'field' as const, member: 'name', transform: 'lower' as const,
+		conditions: ['enabled', 'hidden', '!', 'force', '||', '&&'] };
+	const calculate = (rows: unknown) => resolve('list(object({name=string,enabled=bool,hidden=bool,force=bool}))', rows, false, 'projected', filtered);
+	const visible = { name: 'API', enabled: true, hidden: false, force: false };
+	const included = calculate([visible, { ...visible, name: 'DB', hidden: true, force: true },
+		{ ...visible, name: 'TEST', hidden: true }, { ...visible, name: 'OFF', enabled: false, force: true }]);
+	assert.deepEqual(affectedResources(reviewUses(included, 'subnet')), ['api', 'db'].map(k => 'module.vm["' + k + '"].' + binding.address));
+	assert.ok(access(calculate([visible, { ...visible, name: 'api' }])));
+	assert.ok(access(calculate([{ ...visible, force: null }])));
 	const generated = resolve(type, sites, false, 'projected', byName);
 	const projected = reviewUses(generated, 'subnet');
 	assert.deepEqual(affectedResources(projected), ['east', 'west'].map(k => 'module.vm["' + k + '"].' + binding.address));

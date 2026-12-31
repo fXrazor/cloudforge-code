@@ -77,6 +77,7 @@ const primaryParameters: Readonly<Record<string, readonly string[]>> = {
 };
 
 export interface ResourceModuleInspectionProps {
+	readonly plan?: import('./modulePlan.ts').ModulePlan;
 	readonly onInspectPath?: (path: readonly string[]) => void;
 	readonly revision?: string;
 	readonly caller?: import('./resourceValues.ts').FileResourceValues;
@@ -580,6 +581,11 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 				<label className="display-name">Display name<input value={resource.label ?? ''} placeholder={cloudName(resource, architecture?.variables)} maxLength={200} aria-describedby={resource.id + '-display-help'} onChange={event => dispatch({ type: 'update', id: resource.id, patch: { label: event.target.value || undefined } })} />
 					<small id={resource.id + '-display-help'}>Shown on the canvas only. You can change it at any time, it never changes the resource.</small></label>
 			</div>
+			{resource.kind === 'module' && moduleInspection?.plan && <details className="form-section">
+				<summary>Instances seen in the last plan</summary>
+				<p className="field-help">Read-only. {moduleInspection.plan.partial ? 'Only part of the plan is shown.' : 'Unchanged instances may be missing.'} Edit the shared inputs in the caller.</p>
+				<ul>{moduleInspection.plan.paths.map(path => <li key={path}><code>{path}</code></li>)}</ul>
+			</details>}
 			{ready && architecture ? <ModuleFields key={'module-' + resource.id} item={ready} resource={resource} architecture={architecture} dispatch={dispatch} liveSchemas={liveSchemas}/> : resource.kind === 'module' ? <div className="form-section-body">
 				<label>Module source<input readOnly value={resource.settings.Source ?? ''}/></label>
 				{resource.settings.Version && <label>Version<input readOnly value={resource.settings.Version}/></label>}

@@ -161,7 +161,27 @@ function calculatedInstances(use: InputUse, type: string | undefined, value: unk
 			if (typeof enabled !== 'boolean') { return undefined; }
 			if (!enabled) { continue; }
 		}
+		if (spec.conditions) {
+			const stack: boolean[] = [];
+			for (const token of spec.conditions) {
+				if (token === '!' && stack.length) { stack.push(!stack.pop()); }
+				else if ((token === '&&' || token === '||') && stack.length >= 2) {
+					const right = stack.pop()!, left = stack.pop()!;
+					stack.push(token === '&&' ? left && right : left || right);
+				} else {
+					const flag = read(token);
+					if (fields?.[token]?.shape.kind !== 'bool' || typeof flag !== 'boolean') { return undefined; }
+					stack.push(flag);
+				}
+			}
+			if (stack.length !== 1) { return undefined; }
+			if (!stack[0]) { continue; }
+		}
 		let key = spec.key === 'field' ? read(spec.member!) : spec.key === 'value' ? entry : index;
+		if (spec.transform) {
+			if (typeof key !== 'string' || !/^[\x20-\x7e]+$/.test(key)) { return undefined; }
+			key = spec.transform === 'lower' ? key.toLowerCase() : spec.transform === 'upper' ? key.toUpperCase() : key.trim();
+		}
 		if (spec.suffix) {
 			const suffix = read(spec.suffix);
 			if (fields?.[spec.suffix]?.shape.kind !== 'string' || typeof key !== 'string' ||

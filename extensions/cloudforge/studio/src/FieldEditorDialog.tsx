@@ -45,7 +45,7 @@ export function TerraformField({ id, labelId, name, definition, terraform, alter
 		</div>
 		{summary.missing && architecture && <p className="configured-row-missing"><TriangleAlert size={13} aria-hidden="true"/>{summary.missing}</p>}
 		{inline && <div className="field-editor-inline">
-			<ConfiguredValue {...terraform} inline alternatives={alternatives} onClose={() => { /* Part of the form: nothing to close. */ }}/>
+			<ConfiguredValue {...terraform} textField={definition?.type === 'string' && !definition.sensitive} inline alternatives={alternatives} onClose={() => { /* Part of the form: nothing to close. */ }}/>
 			<FieldEditorActions terraform={terraform}/>
 		</div>}
 		{open && !inline && <FieldEditorDialog name={name} definition={definition} terraform={terraform} alternatives={alternatives} docsUrl={docsUrl} container={row.current?.closest<HTMLElement>('dialog') ?? row.current?.closest<HTMLElement>('.studio') ?? null} onClose={() => setOpen(false)} onClosed={() => edit.current?.focus()}/>}
@@ -66,7 +66,7 @@ function FieldEditorDialog({ name, definition, terraform, alternatives, docsUrl,
 					<Dialog.Close className="icon-button" aria-label="Close"><X size={16}/></Dialog.Close>
 				</header>
 				<div className="field-editor-body">
-					<ConfiguredValue {...value} alternatives={alternatives} onClose={onClose} onRevealResource={onRevealResource && (id => { onClose(); onRevealResource(id); })} onManageVariables={onManageVariables && (() => { onClose(); onManageVariables(); })}/>
+					<ConfiguredValue {...value} textField={definition?.type === 'string' && !definition.sensitive} alternatives={alternatives} onClose={onClose} onRevealResource={onRevealResource && (id => { onClose(); onRevealResource(id); })} onManageVariables={onManageVariables && (() => { onClose(); onManageVariables(); })}/>
 					<details className="field-editor-about"><summary>About this field</summary><FieldDescription name={name} definition={definition} docsUrl={docsUrl}/></details>
 				</div>
 				{(onConfigure || onUnlink) && <footer className="field-editor-footer"><FieldEditorActions terraform={terraform} onLeave={onClose}/></footer>}

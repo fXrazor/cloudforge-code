@@ -1966,13 +1966,31 @@ export function parseModuleInspection(value: unknown, architectureName: string):
 			let projection: InstanceProjection | undefined;
 			if (mode === 'projected') {
 				const spec = binding.projection;
-				if (!isRecord(spec) || Object.keys(spec).some(k => !['key', 'member', 'filter', 'suffix', 'separator'].includes(k))) { return undefined; }
+				if (!isRecord(spec) || Object.keys(spec).some(k => !['key', 'member', 'filter', 'suffix', 'separator', 'transform', 'conditions'].includes(k))) { return undefined; }
 				const { key, member, filter, suffix, separator } = spec;
 				const field = (v: unknown): v is string => typeof v === 'string' && /^[a-zA-Z_][\w-]{0,127}$/.test(v) &&
 					!['__proto__', 'constructor', 'prototype'].includes(v) && !isSensitiveProperty(v);
 				if ((key !== 'index' && key !== 'value' && key !== 'field' && key !== 'count') ||
 					(key === 'field' ? !field(member) : member !== undefined) || (filter !== undefined && !field(filter))) { return undefined; }
 				projection = { key, ...(field(member) ? { member } : {}), ...(field(filter) ? { filter } : {}) };
+				const { transform, conditions } = spec;
+				if (transform !== undefined) {
+					if (key !== 'field' || suffix !== undefined ||
+						(transform !== 'lower' && transform !== 'upper' && transform !== 'trimspace')) { return undefined; }
+					projection = { ...projection, transform };
+				}
+				if (conditions !== undefined) {
+					if (filter !== undefined || !Array.isArray(conditions) || conditions.length > 31) { return undefined; }
+					let depth = 0;
+					for (const token of conditions) {
+						if (token === '!' && depth >= 1) { continue; }
+						if ((token === '&&' || token === '||') && depth >= 2) { depth--; continue; }
+						if (!field(token)) { return undefined; }
+						depth++;
+					}
+					if (depth !== 1) { return undefined; }
+					projection = { ...projection, conditions: [...conditions] };
+				}
 				if (suffix !== undefined || separator !== undefined) {
 					if (key !== 'field' || !field(suffix) || (separator !== '-' && separator !== '_')) { return undefined; }
 					projection = { ...projection, suffix, separator };

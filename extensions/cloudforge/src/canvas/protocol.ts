@@ -646,6 +646,8 @@ export interface InstanceProjection {
 	readonly member?: string;
 	readonly suffix?: string;
 	readonly separator?: '-' | '_';
+	readonly transform?: 'lower' | 'upper' | 'trimspace';
+	readonly conditions?: readonly string[];
 	readonly filter?: string;
 }
 

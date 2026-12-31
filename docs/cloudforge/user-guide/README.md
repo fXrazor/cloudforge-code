@@ -10,6 +10,7 @@ Written for people who use CloudForge. The hub can take them as they are.
 
 | Subject | Guide |
 | --- | --- |
+| Resource forms | [Build names and values with the expression editor](expression-editor.md) |
 | Projects | [The project file](project-file.md) |
 | Projects | [Sharing projects and architectures](sharing-projects.md) |
 | Projects | [Protected packages](protected-package.md) |
