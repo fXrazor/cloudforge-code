@@ -12,6 +12,8 @@ A documented target is offered even when it is another Terraform provider. `azur
 
 Arguments whose names do not name a resource stay free text. That includes location, region, and name, and identity stems such as `user_id`. `user_id` is not guessed as an Active Directory user, because that stem is an identity value. The user is offered only where the provider says the argument is an object id.
 
+That rule is the one path for every resource form, including a generated provider form and a module input. Module inputs were the exception: Choose a value listed every resource and every output. An input now uses the same name rule (`resource_group_name`, `project_id`, `vpc_id`). An input that does not name a resource lists no resources. Variables stay. A module output is offered on another field only when its name is the attribute that field reads, such as `vpc_id` or `principal_id`, not every output of the module. An association lists the documented type, including a type from another provider. A check walks every curated argument and every ready-module input. It is not a reading of every provider page. A new argument is covered when its name matches, or when its form sets the target type.
+
 The running Studio uses the built webview, so this shows after that bundle is rebuilt. No installer. Governance stays parked.
 
 ## Governance policy studio and workflow studio, parked 31 December 2026

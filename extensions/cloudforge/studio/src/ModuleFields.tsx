@@ -4,8 +4,8 @@
  *--------------------------------------------------------------------------------------------*/
 import { useState, type Dispatch } from 'react';
 import type { Action, Architecture, Resource } from './model.ts';
-import { bindingKey, cyclicReferenceTargets } from './fieldBindings.ts';
-import { exportedAttributes } from './outputs.ts';
+import { bindingKey, eligibleReferenceTargets } from './fieldBindings.ts';
+import { moduleInputDefinition } from './referenceInference.ts';
 import { resourceIdentity } from './resourceIdentity.ts';
 import { inputKey, moduleKind, type ModuleField, type ReadyModule } from './readyModules.ts';
 import { ModuleContents } from './ModuleImport.tsx';
@@ -49,7 +49,6 @@ export function ModuleFields({ resource, item, architecture, dispatch, liveSchem
 	const [choosing, setChoosing] = useState('');
 	const inputs = Object.entries(item.inputs);
 	const shown = inputs.filter(([name, field]) => (name + ' ' + field.description).toLowerCase().includes(query.trim().toLowerCase()));
-	const blocked = choosing ? cyclicReferenceTargets(architecture, resource.id) : undefined;
 	function row([name, field]: [string, ModuleField]) {
 		const key = inputKey(name);
 		const id = bindingKey({ kind: 'setting', name: key });
@@ -68,6 +67,9 @@ export function ModuleFields({ resource, item, architecture, dispatch, liveSchem
 			setChoosing('');
 		}
 		const hidden = resource.setInFile?.includes(id);
+		const targets = choosing === name && !field.sensitive
+			? eligibleReferenceTargets(architecture, resource, moduleInputDefinition(item.provider, name, field), liveSchemas).filter(candidate => !candidate.resource.meta?.count && !candidate.resource.meta?.forEach)
+			: [];
 		return <div key={name} className="module-input">
 			<strong>{name}{field.required && ' · required'}</strong>
 			<small>{moduleKind(field)}{field.sensitive && ' · sensitive'}</small>
@@ -85,9 +87,8 @@ export function ModuleFields({ resource, item, architecture, dispatch, liveSchem
 				}}>
 					<option value="" disabled>Variable or output</option>
 					{architecture.variables?.filter(v => !field.sensitive || v.sensitive).map(v => <option key={v.id} value={JSON.stringify([null,v.name])}>var.{v.name}</option>)}
-					{!field.sensitive && architecture.resources.filter(r => !blocked?.has(r.id) && !r.meta?.count && !r.meta?.forEach).map(r =>
-						<optgroup key={r.id} label={resourceIdentity(r)}>{exportedAttributes(r, liveSchemas).filter(a => !a.sensitive).map(a =>
-							<option key={a.name} value={JSON.stringify([r.id,a.name])}>{resourceIdentity(r)}.{a.name}</option>)}</optgroup>)}
+					{targets.map(candidate =>
+						<option key={candidate.resource.id + ':' + candidate.attribute} value={JSON.stringify([candidate.resource.id, candidate.attribute])}>{resourceIdentity(candidate.resource)}.{candidate.attribute}</option>)}
 				</select>}
 			</>}
 			{field.description && <details><summary>Help</summary><p>{field.description}</p></details>}

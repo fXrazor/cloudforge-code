@@ -5,12 +5,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHistory, historyReducer } from './model.ts';
-import { sampleArchitecture } from './fixture.ts';
+import { resourceDefinition, sampleArchitecture } from './fixture.ts';
 import { applyTerraformDraft, terraformCode } from './terraformProjection.ts';
 import { inheritedDependencies } from './resourceHierarchy.ts';
 import { architectureDiagnostics } from './diagnostics.ts';
 import { eligibleReferenceTargets, fieldDefinition, fieldExpression, resourceRefBindingIssue } from './fieldBindings.ts';
 import { selectionFragment } from './canvasOperations.ts';
+import { resources, type AttrDef } from './cloudlab-core/catalog/index.ts';
+import { withInferredReferenceTypes } from './referenceInference.ts';
+import { expressionResourceChoices } from './referenceChoices.ts';
 
 test('VM network_interface_ids binds to compatible NIC ID, projects HCL, derives dependency edge, round-trips sibling edits, and undoes atomically', () => {
 	const base = sampleArchitecture();
@@ -185,4 +188,30 @@ test('a NIC attached to one VM is shown as in use and cannot be attached to a se
 	// Non-exclusive references (many VMs in one subnet) are unaffected.
 	const subnetDef = fieldDefinition(other, { kind: 'setting', name: 'subnet_id' });
 	for (const candidate of eligibleReferenceTargets(history.present, other, subnetDef)) { assert.equal(candidate.inUseBy, undefined); }
+});
+
+test('every curated argument lists only its documented targets', () => {
+	const board = sampleArchitecture();
+	const owner = board.resources.find(resource => resource.name === 'vm-application')!;
+	const visit = (type: string, attributes: readonly AttrDef[]) => {
+		for (const attribute of attributes) {
+			if (attribute.children?.length) { visit(type, attribute.children); }
+			const inferred = withInferredReferenceTypes(type, attribute);
+			const limit = expressionResourceChoices(board, owner, inferred);
+			const label = type + '.' + attribute.name;
+			if (!inferred?.refTypes?.length) {
+				assert.equal(limit?.constrained, false, label);
+				assert.deepEqual(limit?.choices, [], label);
+				continue;
+			}
+			assert.equal(limit?.constrained, true, label);
+			for (const choice of limit?.choices ?? []) {
+				assert.ok(inferred.refTypes.includes(resourceDefinition(choice.resource).type), label + ' listed ' + choice.resource.id);
+			}
+			if (!inferred.refInferred) { continue; }
+			const prefix = type.slice(0, type.indexOf('_'));
+			for (const target of inferred.refTypes) { assert.equal(target.slice(0, target.indexOf('_')), prefix, label + ' -> ' + target); }
+		}
+	};
+	for (const def of resources) { visit(def.type, def.attributes); }
 });

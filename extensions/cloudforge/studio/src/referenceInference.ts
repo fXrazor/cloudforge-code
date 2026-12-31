@@ -66,3 +66,13 @@ export function withInferredReferenceTypes(resourceType: string, definition: Att
 	const type = prefix + '_' + match[1].replace(/^(?:source|destination|remote)_/, '');
 	return { ...definition, refTypes: [aliases[type] ?? type], ...(byName ? { refAttr: 'name' } : {}), refInferred: true };
 }
+
+const modulePrefix = { azure: 'azurerm', aws: 'aws', gcp: 'google' } as const;
+
+/** A module input is not a provider argument. The same name rule still decides which resources it may list. */
+export function moduleInputDefinition(cloud: keyof typeof modulePrefix, name: string, field: { type?: string; description?: string; sensitive?: boolean }): AttrDef {
+	const kind = (field.type?.replace(/^\$\{/, '') ?? 'any').match(/^[a-z]+/)?.[0] ?? 'any';
+	const type = kind === 'set' ? 'list' : kind === 'string' || kind === 'number' || kind === 'bool' || kind === 'list' || kind === 'map' ? kind : 'json';
+	const definition: AttrDef = { name, type, description: field.description ?? '', ...(field.sensitive ? { sensitive: true } : {}) };
+	return withInferredReferenceTypes(modulePrefix[cloud] + '_module', definition) ?? definition;
+}

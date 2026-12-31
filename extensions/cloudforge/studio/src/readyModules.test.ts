@@ -4,6 +4,8 @@ import { sampleArchitecture } from './fixture.ts';
 import { createHistory, historyReducer, type Resource } from './model.ts';
 import { customSource, orderModules, requiredInputs, inputKey, moduleFor, moduleMatches, moduleOutputs, readyModules } from './readyModules.ts';
 import { bindingKey, eligibleReferenceTargets, fieldDefinition } from './fieldBindings.ts';
+import { moduleInputDefinition } from './referenceInference.ts';
+import { resourceDefinition } from './fixture.ts';
 import { hydrateResourceValues } from './resourceValues.ts';
 import type { HostGraphSnapshot } from './webviewBridge.ts';
 import { buildDraftSavePayload } from './serviceAdapter.ts';
@@ -68,14 +70,56 @@ test('references go both directions and prevent a cycle', () => {
 	const definition = fieldDefinition(vm, target);
 	const full = { ...base, resources: [...base.resources, resource] };
 	assert.ok(moduleOutputs(resource).some(output => output.name === 'vpc_id'));
-	assert.ok(eligibleReferenceTargets(full, vm, definition).some(c => c.expression === 'module.network.vpc_id'));
-	const linked = historyReducer(createHistory(full), { type: 'bindResourceRef', id: vm.id, target, refs: [{ resourceId: 'net', attribute: 'vpc_id' }] });
-	assert.match(terraformCode(linked.present, vm.id), /module\.network\.vpc_id/);
+	assert.ok(!eligibleReferenceTargets(full, vm, definition).some(c => c.resource.kind === 'module'), 'a size field lists no module outputs');
+	const box: Resource = {
+		id: 'box', name: 'box', terraformName: 'box', provider: 'aws', kind: 'generic', region: '',
+		settings: {}, blocks: [], positions: { visual: { x: 0, y: 0 }, technical: { x: 0, y: 0 } },
+		catalogue: { type: 'aws_instance', label: 'Instance', service: 'Compute', category: 'Compute', icon: '', fields: [{ name: 'vpc_id', type: 'string', description: 'VPC.' }] },
+	};
+	const board = { ...full, resources: [...full.resources, box] };
+	const vpc = fieldDefinition(box, { kind: 'setting', name: 'vpc_id' });
+	assert.deepEqual(vpc?.refTypes, ['aws_vpc']);
+	assert.ok(eligibleReferenceTargets(board, box, vpc).some(c => c.expression === 'module.network.vpc_id'));
+	assert.ok(!eligibleReferenceTargets(board, box, vpc).some(c => c.expression === 'module.network.vpc_cidr_block'));
+	const linked = historyReducer(createHistory(board), { type: 'bindResourceRef', id: box.id, target: { kind: 'setting', name: 'vpc_id' }, refs: [{ resourceId: 'net', attribute: 'vpc_id' }] });
+	assert.match(terraformCode(linked.present, box.id), /module\.network\.vpc_id/);
 	const reverse = { ...resource, resourceRefs: { [bindingKey({ kind: 'setting', name: inputKey('name') })]: { refs: [{ resourceId: vm.id, attribute: 'name' }] } } };
 	const other = { ...base, resources: [...base.resources, reverse] };
 	assert.ok(terraformCode(other, 'net').includes(resourceIdentity(vm) + '.name'));
 	assert.deepEqual(resourceFormIssues(reverse, [], other), []);
-	assert.ok(!eligibleReferenceTargets(other, vm, definition).some(c => c.resource.id === 'net'));
+	const closed = { ...board, resources: board.resources.map(item => item.id === 'net' ? { ...item, resourceRefs: { [bindingKey({ kind: 'setting', name: inputKey('name') })]: { refs: [{ resourceId: box.id, attribute: 'name' }] } } } : item) };
+	assert.ok(!eligibleReferenceTargets(closed, box, vpc).some(c => c.resource.id === 'net'));
+});
+
+test('every module input uses the same reference rule as a resource argument', () => {
+	const piece = (id: string, type: string, provider: Resource['provider'], name: string): Resource => ({
+		id, name, terraformName: name, provider, kind: 'generic', region: '', settings: {}, blocks: [],
+		positions: { visual: { x: 0, y: 0 }, technical: { x: 0, y: 0 } },
+		catalogue: { type, label: type, service: 'Network', category: 'Network', icon: '', fields: [] },
+	});
+	const owner: Resource = { ...resource, id: 'mod' };
+	const network: Resource = { ...resource, id: 'net' };
+	const board = { ...base, resources: [piece('rg', 'azurerm_resource_group', 'azure', 'apps'), piece('nic', 'azurerm_network_interface', 'azure', 'nic'), piece('proj', 'google_project', 'gcp', 'proj'), owner, network], items: [], connections: [] };
+	assert.deepEqual(eligibleReferenceTargets(board, owner, moduleInputDefinition('azure', 'resource_group_name', { type: 'string' })).map(item => item.expression), ['azurerm_resource_group.apps.name']);
+	assert.deepEqual(eligibleReferenceTargets(board, owner, moduleInputDefinition('gcp', 'project_id', { type: 'string' })).map(item => item.expression), ['google_project.proj.project_id']);
+	assert.deepEqual(eligibleReferenceTargets(board, owner, moduleInputDefinition('azure', 'location', { type: 'string' })), []);
+	assert.deepEqual(eligibleReferenceTargets(board, owner, moduleInputDefinition('aws', 'name', { type: 'string' })), []);
+	const vpcTargets = eligibleReferenceTargets(board, owner, moduleInputDefinition('aws', 'vpc_id', { type: 'string' })).map(item => item.expression);
+	assert.ok(vpcTargets.includes('module.network.vpc_id'));
+	assert.ok(!vpcTargets.includes('module.network.vpc_cidr_block'));
+	assert.ok(!vpcTargets.some(item => item.startsWith('azurerm_') || item.startsWith('google_')));
+	for (const item of readyModules) {
+		for (const [inputName, field] of Object.entries(item.inputs)) {
+			const definition = moduleInputDefinition(item.provider, inputName, field);
+			const targets = eligibleReferenceTargets(board, owner, definition);
+			const label = item.address + ' ' + inputName;
+			if (!definition.refTypes?.length) { assert.deepEqual(targets, [], label); continue; }
+			for (const target of targets) {
+				if (target.resource.kind === 'module') { assert.notEqual(target.attribute, 'vpc_cidr_block', label); continue; }
+				assert.ok(definition.refTypes.includes(resourceDefinition(target.resource).type), label + ' -> ' + target.expression);
+			}
+		}
+	}
 });
 
 test('module browsing keeps search relevance, filters providers and sorts without changing the original', () => {
