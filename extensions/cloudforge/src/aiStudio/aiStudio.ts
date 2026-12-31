@@ -19,7 +19,7 @@ import { freemem } from 'node:os';
 import * as path from 'node:path';
 import {
 	Disposable,
-	CancellationTokenSource, ConfigurationTarget, EventEmitter, LanguageModelChatMessage, MarkdownString, McpStdioServerDefinition, lm,
+	CancellationTokenSource, ConfigurationTarget, EventEmitter, LanguageModelChatMessage, LanguageModelDataPart, LanguageModelTextPart, MarkdownString, McpStdioServerDefinition, lm,
 	StatusBarAlignment,
 	Uri,
 	ViewColumn,
@@ -704,20 +704,37 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	}
 
 	/** Asks one model once. `null` means the selected CloudForge model even when guided design uses a command line. */
-	private async guidedRequest(prompt: string, signal: AbortSignal, native: NativeModel | null | undefined = this.native): Promise<string> {
-		if (native) {
+	private async guidedRequest(
+		prompt: string,
+		signal: AbortSignal,
+		native: NativeModel | null | undefined = this.native,
+		images?: readonly { readonly mimeType: string; readonly dataBase64: string }[]
+	): Promise<string> {
+		if (native && !images?.length) {
 			const modelId = native.command === 'codex' ? codexModelId(this.codexModel) : undefined;
 			return requestNative({ ...native, modelId }, prompt, signal, claudeAccount(this.dataRoot()));
 		}
-		const model = (native === null || this.choseBridge) && this.selectedModel();
+		const model = (native === null || this.choseBridge || !!images?.length) && this.selectedModel();
 		const chat = model && model.providerID === BRIDGE_PROVIDER_ID && (await (await this.bridge)?.models())?.chats.get(model.id);
 		signal.throwIfAborted();
-		if (!chat) { throw new Error('Select a connected model and retry.'); }
+		if (!chat) {
+			if (native) {
+				const modelId = native.command === 'codex' ? codexModelId(this.codexModel) : undefined;
+				return requestNative({ ...native, modelId }, prompt, signal, claudeAccount(this.dataRoot()));
+			}
+			throw new Error('Select a connected model and retry.');
+		}
 		const token = new CancellationTokenSource();
 		const abort = () => token.cancel();
 		signal.addEventListener('abort', abort);
 		try {
-			const response = await chat.sendRequest([LanguageModelChatMessage.User(prompt)], { justification: 'CloudForge guided architecture design' }, token.token);
+			const userMessage = images?.length
+				? LanguageModelChatMessage.User([
+					new LanguageModelTextPart(prompt),
+					...images.map(img => LanguageModelDataPart.image(Buffer.from(img.dataBase64, 'base64'), img.mimeType))
+				])
+				: LanguageModelChatMessage.User(prompt);
+			const response = await chat.sendRequest([userMessage], { justification: 'CloudForge guided architecture design' }, token.token);
 			let answer = '';
 			for await (const part of response.text) {
 				signal.throwIfAborted();
@@ -1307,11 +1324,15 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	}
 
 	/** Runs a one-shot isolated model request for Learning Studio without polluting AI Studio Chat. */
-	async askIsolatedModel(prompt: string, signal: AbortSignal): Promise<string> {
+	async askIsolatedModel(
+		prompt: string,
+		signal: AbortSignal,
+		images?: readonly { readonly mimeType: string; readonly dataBase64: string }[]
+	): Promise<string> {
 		if (!this.quizModel()) { await this.ensure(); }
 		const model = this.quizModel();
 		if (!model) { throw new Error(l10n.t('Connect a model first.')); }
-		return this.guidedRequest(prompt, signal, model.native ?? null);
+		return this.guidedRequest(prompt, signal, model.native ?? null, images);
 	}
 
 	/** Who writes a quiz or builds a learning scenario: the selected model. A subscription is asked through its own command line, as guided design does. */
@@ -4123,7 +4144,7 @@ export async function chooseAssistant(): Promise<void> {
 
 export interface AiStudioHandle extends Disposable {
 	activeModelLabel(): string | undefined;
-	askIsolatedModel(prompt: string, signal: AbortSignal): Promise<string>;
+	askIsolatedModel(prompt: string, signal: AbortSignal, images?: readonly { readonly mimeType: string; readonly dataBase64: string }[]): Promise<string>;
 	openStudyTutor(message: string): Promise<void>;
 }
 
@@ -4208,7 +4229,7 @@ export function activateAiStudio(context: ExtensionContext, host: AiStudioHost):
 	return {
 		dispose: () => sub.dispose(),
 		activeModelLabel: () => provider.isolatedModelLabel(),
-		askIsolatedModel: (prompt, signal) => provider.askIsolatedModel(prompt, signal),
+		askIsolatedModel: (prompt, signal, images) => provider.askIsolatedModel(prompt, signal, images),
 		openStudyTutor: message => provider.openStudyTutor(message)
 	};
 }

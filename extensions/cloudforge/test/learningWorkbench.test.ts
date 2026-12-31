@@ -91,6 +91,11 @@ test('Learning Sidebar and Dashboard HTML enforce nonce CSP and escape untrusted
 	const dashboard = buildLearningDashboardHtml('nonce456', 'vscode-webview:');
 	assert.match(dashboard, /nonce-nonce456/);
 	assert.match(dashboard, /id="study"/);
+	// Verify the standalone webview script parses cleanly with zero duplicate identifiers or syntax errors.
+	const scriptMatch = /<script nonce="nonce456">([\s\S]*?)<\/script>/.exec(dashboard);
+	assert.ok(scriptMatch?.[1], 'dashboard script block present');
+	assert.doesNotThrow(() => new Function(scriptMatch[1]), 'dashboard script has valid JavaScript syntax');
+	assert.doesNotMatch(scriptMatch[1], /tutorToggle|document\.getElementById\('chat'\)/, 'dashboard script does not reference removed AI Studio globals');
 });
 
 test('package.json registers dedicated Learning Activity Bar container and commands', () => {

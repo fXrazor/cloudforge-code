@@ -17,7 +17,7 @@ import {
 	type BankQuestions, type Certification, type CertificationProgress, type ImportState, type SessionSummary, type StudyAnswer, type StudyBank, type StudyItem, type StudyMode, type StudyPick, type StudyProfile, type StudyQuestion, type StudySession
 } from '../learning/study.ts';
 import { checkPrompt, readCheck, type Page } from '../learning/studyCheck.ts';
-import { rescueImportBatch, type RescueCandidate } from '../learning/studyImportRescue.ts';
+import { rescueImportBatch, type ExhibitTopologyFact, type RescueCandidate } from '../learning/studyImportRescue.ts';
 import type { SavedScenarioSummary } from '../learningWorkbench/learningSidebarView.ts';
 import type { ScenarioPackage } from '../learningWorkbench/scenarioBuilder.ts';
 
@@ -31,7 +31,7 @@ export interface StudyHost {
 	confirm(message: string, yes: string): Promise<boolean>;
 	/** The model that writes questions and checks answers, by name. */
 	model(): string | undefined;
-	ask(prompt: string, signal: AbortSignal): Promise<string>;
+	ask(prompt: string, signal: AbortSignal, images?: readonly { readonly mimeType: string; readonly dataBase64: string }[]): Promise<string>;
 	labs(): readonly { readonly id: string; readonly name: string }[];
 	architecture(): { readonly name: string; readonly addresses: readonly string[]; readonly relations: readonly string[] } | undefined;
 	/** What a template teaches, to write questions about. */
@@ -185,6 +185,7 @@ export class StudyFlow {
 	private activeScenario: ScenarioPackage | undefined;
 	private scenarioState: 'before' | 'after' = 'before';
 	private scenarioRevealed = false;
+	private readonly rescuedExhibits = new Map<string, { readonly fileName: string; readonly summary: string; readonly facts: readonly ExhibitTopologyFact[] }>();
 	/** Requests that change a session go one after another, so a quick second click never overtakes the first. */
 	private turn: Promise<unknown> = Promise.resolve();
 	private readonly host: StudyHost;
@@ -292,9 +293,20 @@ export class StudyFlow {
 	}
 
 	private show(session: StudySession, index: number): void {
+		const prevQuestionId = this.item?.question?.id;
 		const last = session.items.length - 1;
-		this.screen = { at: 'session', session, index: Math.min(Math.max(index, session.finishedAt ? -1 : 0), last) };
-		this.host.keepOpen(session.finishedAt ? undefined : { sessionId: session.id, index: this.screen.index });
+		const nextIndex = Math.min(Math.max(index, session.finishedAt ? -1 : 0), last);
+		this.screen = { at: 'session', session, index: nextIndex };
+		this.host.keepOpen(session.finishedAt ? undefined : { sessionId: session.id, index: nextIndex });
+		const nextItem = nextIndex >= 0 ? session.items[nextIndex] : undefined;
+		const nextQuestionId = nextItem?.question?.id;
+		if (prevQuestionId !== nextQuestionId) {
+			this.activeScenario = undefined;
+			this.scenarioState = 'before';
+			this.scenarioRevealed = false;
+		} else if (nextItem?.shown && this.activeScenario) {
+			this.scenarioRevealed = true;
+		}
 		void this.loadPictures();
 	}
 
@@ -588,6 +600,22 @@ export class StudyFlow {
 					checked++;
 				}
 			}
+			// Persist any Vision-rescued exhibit topology facts into learning.db for Scenario Builder grounding.
+			for (const [draftId, rescued] of this.rescuedExhibits) {
+				const savedQuestionId = saved.questionIds[draftId];
+				if (!savedQuestionId || !rescued.facts.length) { continue; }
+				await this.host.call('saveExhibit', {
+					exhibit: {
+						id: `ex-${saved.bankId}-${savedQuestionId}`,
+						bankId: saved.bankId,
+						questionId: savedQuestionId,
+						fileName: rescued.fileName,
+						ocrText: rescued.summary,
+						visionJson: { exhibitSummary: rescued.summary, exhibitFacts: rescued.facts }
+					}
+				}).catch(() => undefined);
+			}
+			this.rescuedExhibits.clear();
 			await this.refresh();
 			this.go({ at: 'start', bankId: saved.bankId, mode: this.profile.hints === false ? 'practice' : 'guided', pick: 'all' });
 			this.done = `${saved.saved} question${saved.saved === 1 ? '' : 's'} saved.` + (saved.duplicates ? ` ${saved.duplicates} were there already.` : '')
@@ -709,7 +737,7 @@ export class StudyFlow {
 			}
 			const patches = await rescueImportBatch(
 				candidates,
-				async call => this.host.ask(call.prompt, signal),
+				async call => this.host.ask(call.prompt, signal, call.images),
 				{
 					isCancelled: () => signal.aborted,
 					onProgress: p => {
@@ -732,6 +760,13 @@ export class StudyFlow {
 					confidence: patch.confidence === 'high' ? 95 : patch.confidence === 'medium' ? 80 : orig.confidence
 				};
 				nextChanges.set(patch.id, { ...nextChanges.get(patch.id), question: updated });
+				if (patch.exhibitFacts?.length) {
+					this.rescuedExhibits.set(patch.id, {
+						fileName: orig.figures[0]?.file ?? 'exhibit.png',
+						summary: patch.exhibitSummary ?? '',
+						facts: patch.exhibitFacts
+					});
+				}
 			}
 			if (this.screen.at === 'review' && this.screen.draft.importId === draft.importId) {
 				this.screen = { at: 'review', draft: { ...this.screen.draft, changes: nextChanges } };
@@ -775,6 +810,13 @@ export class StudyFlow {
 		}
 		if (action === 'scenarioFocus' && typeof answer === 'string') {
 			await this.host.focusScenarioResource?.(answer);
+			return;
+		}
+		if (action === 'scenarioClose') {
+			this.activeScenario = undefined;
+			this.scenarioState = 'before';
+			this.scenarioRevealed = false;
+			this.host.changed();
 			return;
 		}
 		if (action === 'scenarioOpenSaved' && id) {

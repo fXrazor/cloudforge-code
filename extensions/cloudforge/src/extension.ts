@@ -9780,7 +9780,7 @@ export function activate(context: ExtensionContext): void {
 	const learningWorkbench = new LearningWorkbench(context, {
 		callService: (method, params) => callService(method, params ?? {}),
 		modelLabel: () => aiStudio.activeModelLabel(),
-		askModel: (prompt, signal) => aiStudio.askIsolatedModel(prompt, signal),
+		askModel: (prompt, signal, images) => aiStudio.askIsolatedModel(prompt, signal, images),
 		tutor: message => aiStudio.openStudyTutor(message),
 		async openSandboxCanvas(scenario, state, _folder, column) {
 			const snapshot = buildScenarioCanvasSnapshot(scenario, state);

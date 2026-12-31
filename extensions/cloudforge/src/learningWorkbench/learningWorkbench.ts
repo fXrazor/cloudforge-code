@@ -16,6 +16,7 @@ import {
 	commands, l10n, Uri, ViewColumn, window,
 	type Disposable, type ExtensionContext, type Webview, type WebviewPanel, type WebviewView, type WebviewViewProvider
 } from 'vscode';
+import { threadDelta } from '../aiStudio/aiStudioModel.ts';
 import { StudyFlow } from '../aiStudio/studyFlow.ts';
 import { renderStudy } from '../aiStudio/studyView.ts';
 import { docsSettings } from '../learning/docsSettings.ts';
@@ -47,7 +48,7 @@ const STUDY_ERRORS: Readonly<Record<string, string>> = {
 export interface LearningWorkbenchHost {
 	callService(method: string, params?: Record<string, unknown>): Promise<{ readonly ok: true; readonly value: unknown } | { readonly ok: false; readonly error: { readonly code: string; readonly message?: string } }>;
 	modelLabel(): string | undefined;
-	askModel(prompt: string, signal: AbortSignal): Promise<string>;
+	askModel(prompt: string, signal: AbortSignal, images?: readonly { readonly mimeType: string; readonly dataBase64: string }[]): Promise<string>;
 	/** Opens an isolated sandbox scenario on CloudForge Studio Canvas beside Learning Studio. */
 	openSandboxCanvas?(scenario: ScenarioPackage, state: 'before' | 'after', folder: string, column: ViewColumn): Promise<void>;
 	/** Focuses a Terraform resource address inside the open Studio Canvas (sandbox or active architecture). */
@@ -60,6 +61,7 @@ export class LearningWorkbench implements WebviewViewProvider, Disposable {
 	private sidebarView: WebviewView | undefined;
 	private dashboardPanel: WebviewPanel | undefined;
 	private dashboardReady = false;
+	private sentDashboard = new Map<string, string>();
 	private readonly disposables: Disposable[] = [];
 	private readonly flow: StudyFlow;
 	private readonly context: ExtensionContext;
@@ -98,7 +100,7 @@ export class LearningWorkbench implements WebviewViewProvider, Disposable {
 			},
 			confirm: async (message, yes) => (await window.showInformationMessage(message, { modal: true }, yes)) === yes,
 			model: () => this.host.modelLabel(),
-			ask: (prompt, signal) => this.host.askModel(prompt, signal),
+			ask: (prompt, signal, images) => this.host.askModel(prompt, signal, images),
 			labs: () => [],
 			architecture: () => undefined,
 			lab: async () => undefined,
@@ -199,12 +201,14 @@ export class LearningWorkbench implements WebviewViewProvider, Disposable {
 		panel.iconPath = Uri.joinPath(this.context.extensionUri, 'resources', 'learning', 'learning-mark-purple.svg');
 		this.dashboardPanel = panel;
 		this.dashboardReady = false;
+		this.sentDashboard = new Map();
 		const sub = panel.webview.onDidReceiveMessage(msg => { void this.onDashboardMessage(msg, panel.webview); });
 		panel.onDidDispose(() => {
 			sub.dispose();
 			if (this.dashboardPanel === panel) {
 				this.dashboardPanel = undefined;
 				this.dashboardReady = false;
+				this.sentDashboard = new Map();
 			}
 		});
 		panel.webview.html = buildLearningDashboardHtml(randomBytes(16).toString('base64'), panel.webview.cspSource);
@@ -252,9 +256,10 @@ export class LearningWorkbench implements WebviewViewProvider, Disposable {
 
 	private async onDashboardMessage(raw: unknown, _from: Webview): Promise<void> {
 		if (typeof raw !== 'object' || raw === null) { return; }
-		const m = raw as { type?: unknown; action?: unknown; id?: unknown; value?: unknown; fields?: Record<string, unknown> };
+		const m = raw as { type?: unknown; action?: unknown; id?: unknown; value?: unknown; answer?: unknown; fields?: Record<string, unknown> };
 		if (m.type === 'ready') {
 			this.dashboardReady = true;
+			this.sentDashboard = new Map();
 			this.renderDashboard();
 			return;
 		}
@@ -264,7 +269,7 @@ export class LearningWorkbench implements WebviewViewProvider, Disposable {
 				return;
 			}
 			const id = typeof m.id === 'string' ? m.id : undefined;
-			await this.flow.action(m.action, id, m.fields ?? {}, m.value);
+			await this.flow.action(m.action, id, m.fields ?? {}, m.value ?? m.answer);
 		}
 	}
 
@@ -287,7 +292,18 @@ export class LearningWorkbench implements WebviewViewProvider, Disposable {
 	private renderDashboard(): void {
 		if (!this.dashboardPanel || !this.dashboardReady) { return; }
 		const page = renderStudy(this.flow.state);
-		void this.dashboardPanel.webview.postMessage({ type: 'study', study: page });
+		const delta = threadDelta(this.sentDashboard, page.parts);
+		this.sentDashboard = delta.next;
+		void this.dashboardPanel.webview.postMessage({
+			type: 'study',
+			study: {
+				order: delta.order,
+				changed: delta.changed,
+				tutor: page.tutor,
+				examining: page.examining,
+				...(page.seconds !== undefined ? { seconds: page.seconds } : {})
+			}
+		});
 	}
 
 	dispose(): void {

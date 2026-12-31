@@ -273,7 +273,20 @@ export function renderStudy(state: StudyState): StudyPage {
 	const say = message(state);
 	const bar = (title: string) => ({ key: 'bar', html: `${button('studyHome', '‹ Learning', { kind: 'link' })}<strong>${escapeHtml(title)}</strong>` });
 	switch (screen.at) {
-		case 'home': parts.push({ key: 'message', html: say }, ...home(state)); break;
+		case 'home': {
+			const savedScenarioPart = state.activeScenario
+				? [{
+					key: 'scenario',
+					html: renderScenarioWalkthrough({
+						scenario: state.activeScenario,
+						activeState: state.scenarioState ?? 'before',
+						revealed: !!state.scenarioRevealed
+					})
+				}]
+				: [];
+			parts.push({ key: 'message', html: say }, ...home(state), ...savedScenarioPart);
+			break;
+		}
 		case 'profile': parts.push(bar('Study profile'), { key: 'message', html: say }, ...profile(state)); break;
 		case 'paste': parts.push(bar('Paste questions'), { key: 'message', html: say }, ...paste()); break;
 		case 'start': parts.push(bar('New session'), { key: 'message', html: say }, ...start(state)); break;
