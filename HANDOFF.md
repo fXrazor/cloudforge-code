@@ -1,6 +1,16 @@
 # CloudForge Code OSS handoff
 
-## Phase 3 · Nested and shared local inputs · resume here
+## Phase 3 · Indirect uses and list indexes · resume here
+
+Codex owns integration on codex/live-modules-m1. Desktop E:/CF-live-L1-f102cbc #207 from 855aed261df, code 2b87e781350 and c6d190d74aa. Backend E:/CF-M1-service #92 from 903cbe6, code 7b1f8e9. Keep drafts stacked on #203 and #192. No merge, installer, public discovery, deployment or desktop launch.
+
+- [x] modules/input_uses.rs follows bounded local aliases across HCL files, fixed numeric indexes and dotted object paths. Direct-only legacy data still works. The optional inputUses field replaces directBindings for extended analysis. Service adapter rejects conflicting formats, unknown modes and unsafe indexes. Unsupported service replies cannot unlock fields.
+- [x] LocalModuleFields, localInputs and moduleShape show known expression, lookup and downstream effects, with one approval per shared edit and protection against deleting required list positions. The existing form controls, native forms and live queue were not changed. Computed results, sensitive values and expression-backed caller inputs remain protected. Direct mapping to one consumer stays immediate. Do not invert transformations.
+- [x] Node 24, 256 MB, one worker. 62 adapter, mapping and native form tests (sets listed below). 48 more across editorMirror, liveProjection, autoSaveQueue, canvasUndoKey, sourceConflicts and m7IntegratedReconciliation. In-memory React render and isolated callbacks checked three consumers, protected fields, stale base, cancel and exactly one approved update. Syntax transforms and diff whitespace passed. Five isolated Rust tests and the protocol fixtures passed, details in the service handoff.
+- [ ] Next on a build host. Run complete type checks and compile the paired service. Recheck both form sizes and Workbench file saves with a local alias to var.network.nics[0].subnet, an interpolated second consumer and a downstream resource. Compare caller and child hashes before and after Cancel, approve, reopen, Undo and Redo. Verify lost access during a staged edit. No coupled runtime or full regression claim.
+- [ ] Limits. String-key and dynamic lookups are impact-only. Repeated instance identities, nested module calls, JSON modules, external Git inspection, pinned Azure pilot and full Terraform plan impact remain open. Earlier phase release checks below are retained.
+
+## Phase 3 · Nested and shared local inputs · previous checkpoint
 
 Codex on codex/live-modules-m1 in E:/CF-live-L1-f102cbc (#207) and E:/CF-M1-service (#92). Desktop fc0eadb242c and 29fd521bf41 pair with service 6468abf. Supersedes the scalar-only and shared-read-only limitations below for verified local inputs. Stacked on #203 and #192. No merges, installs or discovery.
 
