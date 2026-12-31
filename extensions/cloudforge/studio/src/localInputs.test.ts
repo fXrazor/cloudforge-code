@@ -194,12 +194,13 @@ test('literal counts expand by call path, require shared approval and never trun
 });
 
 test('caller literals drive dynamic instances without evaluating defaults or expressions', () => {
-	function resolve(typeExpr: string, value: unknown, sensitive = false, calculation?: 'lengthInput' | 'setInput' | 'mapInput' | 'enabledInput') {
+	function resolve(typeExpr: string, value: unknown, sensitive = false, calculation?: 'lengthInput' | 'setInput' | 'mapInput' | 'enabledInput' | 'projected' | 'mapLength' | 'uniqueLength',
+		projection?: import('../../src/canvas/protocol.ts').InstanceProjection) {
 		const driver = 'sites';
 		const mode = calculation ?? (typeExpr === 'number' ? 'countInput' : 'eachInput');
 		const parent: HostModuleInspection = { ...inspection, passedInputs: [driver], variables: [field, { ...field, name: driver, typeExpr, sensitive }],
 			childModules: [{ name: 'vm', source, isLocal: true }],
-			directBindings: [{ input: 'subnet', address: 'module.vm', path: 'subnet', mode, driver }] };
+			directBindings: [{ input: 'subnet', address: 'module.vm', path: 'subnet', mode, driver, projection }] };
 		const child = { ...inspection, modulePath: ['network', 'vm'], parentRevision: 'child', passedInputs: ['subnet'] };
 		return resolveCalls({ network: { loading: false, inspection: parent }, 'network.vm': { loading: false, inspection: child } },
 			'network', { ...caller, attributes: { ...caller.attributes, sites: { kind: 'literal', value } } }, resource)!;
@@ -212,6 +213,30 @@ test('caller literals drive dynamic instances without evaluating defaults or exp
 	assert.equal(reviewUses(resolve('bool', true, false, 'enabledInput'), 'subnet')[0].address, 'module.vm[0].' + binding.address);
 	assert.ok(access(resolve('bool', false, false, 'enabledInput')));
 	assert.equal(reviewUses(resolve('map(string)', { a: 'x' }, false, 'mapInput'), 'subnet').length, 1);
+	assert.equal(reviewUses(resolve('list(string)', ['x', 'x', 'y'], false, 'uniqueLength'), 'subnet').length, 2);
+	assert.equal(reviewUses(resolve('map(string)', { east: 'x' }, false, 'mapLength'), 'subnet').length, 1);
+	const sites = [{ name: 'west', enabled: true }, { name: 'hidden', enabled: false }, { name: 'east', enabled: true }];
+	const type = 'list(object({name=string,enabled=bool}))';
+	const byName = { key: 'field' as const, member: 'name', filter: 'enabled' };
+	const pair = { key: 'field' as const, member: 'name', separator: '-' as const, suffix: 'zone' };
+	const compound = (values: unknown) => resolve('list(object({name=string,zone=string}))', values, false, 'projected', pair);
+	const paired = compound([{ name: 'api', zone: '1' }, { name: 'api', zone: '2' }]);
+	assert.deepEqual(affectedResources(reviewUses(paired, 'subnet')), ['api-1', 'api-2'].map(k => 'module.vm["' + k + '"].' + binding.address));
+	assert.ok(access(compound([{ name: 'a-b', zone: 'c' }, { name: 'a', zone: 'b-c' }])));
+	assert.match(access(compound([{ name: 'api' }])) ?? '', /unique keys/);
+	const generated = resolve(type, sites, false, 'projected', byName);
+	const projected = reviewUses(generated, 'subnet');
+	assert.deepEqual(affectedResources(projected), ['east', 'west'].map(k => 'module.vm["' + k + '"].' + binding.address));
+	assert.equal(inputDecision(field, projected, 'shared').commit, false);
+	assert.equal(inputDecision(field, projected, 'shared', true).commit, true);
+	const counted = resolve(type, sites, false, 'projected', { key: 'count', filter: 'enabled' });
+	assert.deepEqual(affectedResources(reviewUses(counted, 'subnet')), [0, 1].map(i => 'module.vm[' + i + '].' + binding.address));
+	const indexed = resolve(type, sites, false, 'projected', { key: 'index', filter: 'enabled' });
+	assert.deepEqual(affectedResources(reviewUses(indexed, 'subnet')), [0, 2].map(i => 'module.vm["' + i + '"].' + binding.address));
+	for (const bad of [[sites[0], sites[0]], [{ name: 'west' }], [{ enabled: true, name: 'x]' }], [sites[1]],
+		Array.from({ length: 33 }, (_, i) => ({ name: String(i), enabled: true }))]) {
+		assert.ok(access(resolve(type, bad, false, 'projected', byName)));
+	}
 	const map = resolve('map(string)', { west: 'x', east: 'y' });
 	const uses = reviewUses(map, 'subnet');
 	assert.deepEqual(affectedResources(uses), ['east', 'west'].map(k => 'module.vm["' + k + '"].' + binding.address));

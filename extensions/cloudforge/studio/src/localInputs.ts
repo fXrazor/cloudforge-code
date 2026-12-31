@@ -28,6 +28,9 @@ export function inputAccess(resource: Resource, inspection: HostModuleInspection
 	}
 
 	if (!inspection.variables.includes(field) || !validInput(field.name) || field.sensitive) { return 'Protected input. Edit in Terraform.'; }
+	if (inspection.unresolvedInstances?.includes(field.name)) {
+		return 'Cannot verify every instance. Check the collection, filters and unique keys in Terraform before editing this shared input.';
+	}
 	const shape = moduleShape(field.typeExpr);
 	if (!shape) { return 'Edit this type in Terraform.'; }
 	const uses = inspection.directBindings.filter(item => item.input === field.name);
@@ -130,11 +133,55 @@ export function inputDecision(field: HostModuleVariable, uses: Uses, next: Local
 
 type InspectionCache = Record<string, { inspection: HostModuleInspection | null; loading: boolean; error?: string }>;
 
+// Only consume explicit, type-checked literals. Terraform map comprehensions reject
+// duplicate keys, whereas distinct() and toset() deliberately collapse strings.
+function calculatedInstances(use: InputUse, type: string | undefined, value: unknown): string[] | undefined {
+	const shape = moduleShape(type);
+	if (!shape || (shape.kind !== 'list' && shape.kind !== 'map') || !shape.element ||
+		!value || typeof value !== 'object' || Array.isArray(value) !== (shape.kind === 'list')) { return undefined; }
+	const entries = Object.entries(value);
+	if (!entries.length || entries.length > 512 || nestedIssue(JSON.stringify(value), shape)) { return undefined; }
+	const numeric = (size: number) => size > 0 && size <= 32 ? Array.from({ length: size }, (_, i) => '[' + i + ']') : undefined;
+	if (use.mode === 'mapLength') { return shape.kind === 'map' ? numeric(entries.length) : undefined; }
+	if (use.mode === 'uniqueLength') {
+		return shape.kind === 'list' && shape.element.kind === 'string' && Array.isArray(value) &&
+			value.every(v => typeof v === 'string' && /^[\x20-\x7e]*$/.test(v)) ? numeric(new Set(value).size) : undefined;
+	}
+	const spec = use.projection;
+	if (!spec) { return undefined; }
+	const fields = shape.element.members;
+	if (spec.filter && fields?.[spec.filter]?.shape.kind !== 'bool') { return undefined; }
+	if (spec.key === 'field' && (!spec.member || fields?.[spec.member]?.shape.kind !== 'string')) { return undefined; }
+	if (spec.key === 'value' && shape.element.kind !== 'string') { return undefined; }
+	const keys = new Set<string>();
+	for (const [index, entry] of entries) {
+		const read = (name: string) => entry && typeof entry === 'object' && Object.hasOwn(entry, name) ? entry[name] : undefined;
+		if (spec.filter) {
+			const enabled = read(spec.filter);
+			if (typeof enabled !== 'boolean') { return undefined; }
+			if (!enabled) { continue; }
+		}
+		let key = spec.key === 'field' ? read(spec.member!) : spec.key === 'value' ? entry : index;
+		if (spec.suffix) {
+			const suffix = read(spec.suffix);
+			if (fields?.[spec.suffix]?.shape.kind !== 'string' || typeof key !== 'string' ||
+				typeof suffix !== 'string' || !spec.separator) { return undefined; }
+			key += spec.separator + suffix;
+		}
+		if (typeof key !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(key) || keys.has(key)) { return undefined; }
+		keys.add(key);
+		if (keys.size > 32) { return undefined; }
+	}
+	if (spec.key === 'count') { return numeric(keys.size); }
+	return keys.size ? [...keys].sort().map(k => '[' + JSON.stringify(k) + ']') : undefined;
+}
+
 /** Join only calls explicitly inspected in this project. Never infer an instance from its source. */
 export function resolveCalls(cache: InspectionCache, label: string, caller?: FileResourceValues, resource?: Resource) {
 	const root = cache[label]?.inspection;
 	if (!root?.directBindings?.some(use => use.address.startsWith('module.'))) { return root ?? null; }
 	const pending = new Map<string, string[]>();
+	const unresolvedInstances = new Set<string>();
 	let remaining = 512;
 	function instances(parent: HostModuleInspection, use: InputUse): string[] | undefined {
 		if (use.mode === 'counted') {
@@ -165,6 +212,9 @@ export function resolveCalls(cache: InspectionCache, label: string, caller?: Fil
 		const literal = caller.attributes[name];
 		if (literal?.kind !== 'literal') { return undefined; }
 		const value = literal.value;
+		if (use.mode === 'projected' || use.mode === 'mapLength' || use.mode === 'uniqueLength') {
+			return calculatedInstances(use, type, value);
+		}
 		if (use.mode === 'enabledInput') { return type === 'bool' && value === true ? ['[0]'] : undefined; }
 		const list = Array.isArray(value) && type?.startsWith('list(') ? value : undefined;
 		const map = value && typeof value === 'object' && !Array.isArray(value) && type?.startsWith('map(') ? Object.keys(value) : undefined;
@@ -177,7 +227,7 @@ export function resolveCalls(cache: InspectionCache, label: string, caller?: Fil
 		if (!keys.length || keys.length > 32 || keys.some(key => typeof key !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(key))) { return undefined; }
 		return keys.sort().map(key => '[' + JSON.stringify(key) + ']');
 	}
-	function expand(parent: HostModuleInspection, input: string): Binding[] | undefined {
+	function expand(parent: HostModuleInspection, input: string, original = input): Binding[] | undefined {
 		const result: Binding[] = [];
 		for (const use of reviewUses(parent, input)) {
 			if (--remaining < 0) { return undefined; }
@@ -192,6 +242,7 @@ export function resolveCalls(cache: InspectionCache, label: string, caller?: Fil
 			const entry = cache[key];
 			const child = entry?.inspection;
 			const suffixes = instances(parent, use);
+			if (!suffixes && use.driver) { unresolvedInstances.add(original); }
 			if (!ref?.isLocal || path.length > 8 || !suffixes || !validInput(use.path)) { return undefined; }
 			if (!child || entry.loading || entry.error || child.modulePath.join('.') !== key ||
 				child.status !== 'local' || child.sourceKind !== 'local' || child.source !== ref.source ||
@@ -203,7 +254,7 @@ export function resolveCalls(cache: InspectionCache, label: string, caller?: Fil
 				return undefined;
 			}
 			if (!child.variables.some(v => v.name === use.path && !v.sensitive) || !child.passedInputs.includes(use.path)) { return undefined; }
-			const leaves = expand(child, use.path);
+			const leaves = expand(child, use.path, original);
 			if (!leaves?.length) { return undefined; }
 			for (const leaf of leaves) {
 				const parts = [...use.inputPath ?? [], ...leaf.inputPath ?? []];
@@ -225,5 +276,5 @@ export function resolveCalls(cache: InspectionCache, label: string, caller?: Fil
 		const resolved = expand(root, input);
 		if (resolved) { directBindings.push(...resolved); }
 	}
-	return { ...root, directBindings, pendingCalls: [...pending.values()] };
+	return { ...root, directBindings, pendingCalls: [...pending.values()], unresolvedInstances: [...unresolvedInstances] };
 }

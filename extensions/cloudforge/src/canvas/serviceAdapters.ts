@@ -7,6 +7,8 @@
 // Stage 4 (offline validation runner), and Stage 5 (guarded Terraform draft save) JSON-RPC
 // responses into sanitized Architecture Canvas view models. Zero runtime `vscode` or DOM imports.
 
+import { isSensitiveProperty } from './sensitiveNames.ts';
+import type { InstanceProjection } from './protocol.ts';
 import { parsePlanned } from '../deploy/cloudDrift.ts';
 import type { LiteralMember, LiteralShape } from './literalSchema.ts';
 import { staleUserMessage } from './staleRefresh.ts';
@@ -1959,7 +1961,23 @@ export function parseModuleInspection(value: unknown, architectureName: string):
 			const parts = binding.inputPath;
 			const mode = binding.mode;
 			const driver = binding.driver;
-			const dynamic = mode === 'countInput' || mode === 'eachInput' || mode === 'lengthInput' || mode === 'setInput' || mode === 'mapInput' || mode === 'enabledInput';
+			const dynamic = mode === 'countInput' || mode === 'eachInput' || mode === 'lengthInput' || mode === 'setInput' || mode === 'mapInput' ||
+				mode === 'enabledInput' || mode === 'projected' || mode === 'mapLength' || mode === 'uniqueLength';
+			let projection: InstanceProjection | undefined;
+			if (mode === 'projected') {
+				const spec = binding.projection;
+				if (!isRecord(spec) || Object.keys(spec).some(k => !['key', 'member', 'filter', 'suffix', 'separator'].includes(k))) { return undefined; }
+				const { key, member, filter, suffix, separator } = spec;
+				const field = (v: unknown): v is string => typeof v === 'string' && /^[a-zA-Z_][\w-]{0,127}$/.test(v) &&
+					!['__proto__', 'constructor', 'prototype'].includes(v) && !isSensitiveProperty(v);
+				if ((key !== 'index' && key !== 'value' && key !== 'field' && key !== 'count') ||
+					(key === 'field' ? !field(member) : member !== undefined) || (filter !== undefined && !field(filter))) { return undefined; }
+				projection = { key, ...(field(member) ? { member } : {}), ...(field(filter) ? { filter } : {}) };
+				if (suffix !== undefined || separator !== undefined) {
+					if (key !== 'field' || !field(suffix) || (separator !== '-' && separator !== '_')) { return undefined; }
+					projection = { ...projection, suffix, separator };
+				}
+			} else if (binding.projection !== undefined) { return undefined; }
 			if (dynamic ? !binding.address.startsWith('module.') || typeof driver !== 'string' ||
 				!variables.some(v => v.name === driver && !v.sensitive) : driver !== undefined) { return undefined; }
 			if (mode !== undefined && (!extended || (!dynamic && mode !== 'alias' && mode !== 'lookup' && mode !== 'expression' && mode !== 'counted'))) { return undefined; }
@@ -1969,7 +1987,7 @@ export function parseModuleInspection(value: unknown, architectureName: string):
 			if ((mode === 'lookup' || mode === 'expression') && parts !== undefined) { return undefined; }
 			if (parts !== undefined && (!Array.isArray(parts) || !parts.length || parts.length > 8 ||
 				!parts.every(part => typeof part === 'number' ? extended && Number.isInteger(part) && part >= 0 && part <= 65535 : isNonEmptyString(part, 128) && /^[\w-]+$/.test(part)))) { return undefined; }
-			directBindings.push({ input: binding.input, ...(typeof driver === 'string' ? { driver } : {}), ...(typeof count === 'number' ? { count } : {}), ...(mode ? { mode } : {}), ...(parts ? { inputPath: [...parts] } : {}), address: binding.address, path: binding.path });
+			directBindings.push({ input: binding.input, ...(projection ? { projection } : {}), ...(typeof driver === 'string' ? { driver } : {}), ...(typeof count === 'number' ? { count } : {}), ...(mode ? { mode } : {}), ...(parts ? { inputPath: [...parts] } : {}), address: binding.address, path: binding.path });
 		}
 	}
 

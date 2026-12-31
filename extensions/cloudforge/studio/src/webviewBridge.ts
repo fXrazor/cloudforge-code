@@ -544,9 +544,10 @@ export interface HostModuleInspection {
 	readonly source: string;
 	readonly moduleRevision?: string;
 	readonly callerRevision?: string;
+	readonly unresolvedInstances?: readonly string[];
 	readonly pendingCalls?: readonly (readonly string[])[];
 	readonly parentRevision?: string;
-	readonly directBindings?: readonly { readonly input: string; readonly inputPath?: readonly (string | number)[]; readonly mode?: 'alias' | 'lookup' | 'expression' | 'counted' | 'countInput' | 'eachInput' | 'lengthInput' | 'setInput' | 'mapInput' | 'enabledInput'; readonly driver?: string; readonly count?: number; readonly address: string; readonly path: string }[];
+	readonly directBindings?: readonly import('../../src/canvas/protocol.ts').ModuleInputUse[];
 	readonly passedInputs: readonly string[];
 	readonly variables: readonly HostModuleVariable[];
 	readonly outputs: readonly HostModuleOutput[];
