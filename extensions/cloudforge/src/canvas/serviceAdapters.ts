@@ -1959,7 +1959,7 @@ export function parseModuleInspection(value: unknown, architectureName: string):
 			const parts = binding.inputPath;
 			const mode = binding.mode;
 			const driver = binding.driver;
-			const dynamic = mode === 'countInput' || mode === 'eachInput';
+			const dynamic = mode === 'countInput' || mode === 'eachInput' || mode === 'lengthInput' || mode === 'setInput' || mode === 'mapInput' || mode === 'enabledInput';
 			if (dynamic ? !binding.address.startsWith('module.') || typeof driver !== 'string' ||
 				!variables.some(v => v.name === driver && !v.sensitive) : driver !== undefined) { return undefined; }
 			if (mode !== undefined && (!extended || (!dynamic && mode !== 'alias' && mode !== 'lookup' && mode !== 'expression' && mode !== 'counted'))) { return undefined; }

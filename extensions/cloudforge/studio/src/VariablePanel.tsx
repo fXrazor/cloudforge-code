@@ -9,7 +9,7 @@ import { inputHasValue, inputsWithoutValue, undeclaredInputs } from './inputFind
 import { InputContext, InputEditor } from './StudioInputs.tsx';
 import { useContext, useEffect, useId, useRef, useState, type Dispatch } from 'react';
 import { ArrowLeft, Plus, Search, LockKeyhole, Download, Copy, MapPin, Variable } from 'lucide-react';
-import type { Action, Architecture } from './model.ts';
+import { renameNetworkVariable, type Action, type Architecture } from './model.ts';
 import { isSensitiveProperty, variableDeclarations, variableError, variableUses, type VariableDefinition, type VariableValue } from './variables.ts';
 import { repointVariable, similarVariable } from './referenceRepairs.ts';
 import { VariableConfigurator } from './VariableConfigurator.tsx';
@@ -158,7 +158,7 @@ export function VariablePanel({ planFile, onPlanFile, onNavigate, architecture, 
 			if (ruleFailure) { throw new Error('The default breaks a rule: ' + ruleFailure); }
 			const previous = variables.find(item => item.id === variable.id);
 			if (previous && previous.name !== variable.name && onOpenTerraform && provenanceByName.get(previous.name)?.file) { throw new Error('Rename this Terraform declaration in its source file.'); }
-			if (previous && previous.name !== variable.name && uses.has(previous.name)) { throw new Error('Update the resource references before renaming this variable.'); }
+			if (previous && previous.name !== variable.name && uses.has(previous.name) && !renameNetworkVariable(architecture, previous.name, variable.name)) { throw new Error('Update the resource references before renaming this variable.'); }
 			dispatch({ type: 'saveVariable', variable });
 			// Stay open while the value, or secret, could only be set after this save.
 			const stay = variable.defaultValue === undefined && (!previous || previous.defaultValue !== undefined || previous.name !== variable.name || previous.type !== variable.type || previous.sensitive !== variable.sensitive || !!previous.ephemeral !== !!variable.ephemeral);

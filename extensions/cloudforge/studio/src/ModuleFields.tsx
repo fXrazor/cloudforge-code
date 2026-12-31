@@ -7,9 +7,11 @@ import type { Action, Architecture, Resource } from './model.ts';
 import { bindingKey, cyclicReferenceTargets, eligibleReferenceTargets } from './fieldBindings.ts';
 import { exportedAttributes } from './outputs.ts';
 import { resourceIdentity } from './resourceIdentity.ts';
+import { wholeNetworkVariable, renameNetworkReference } from './networkExpression.ts';
+import { VariablePicker } from './VariablePicker.tsx';
 import { SchemaField } from './SchemaField.tsx';
 import { libraryIconPath } from './iconLibrary.ts';
-import { subnetFields, inputKey, moduleKind, type ModuleField, type ReadyModule } from './readyModules.ts';
+import { azureVmPilot, subnetFields, inputKey, moduleKind, type ModuleField, type ReadyModule } from './readyModules.ts';
 import { ModuleContents } from './ModuleImport.tsx';
 import type { LiveSchemaMap } from './liveSchema.ts';
 
@@ -42,6 +44,36 @@ function Literal({ raw, field, name, save }: { raw?: string; field: ModuleField;
 			}}/>
 		{draft !== undefined && <span role="alert">Not saved. Enter a JSON {list ? 'array' : 'object'}. <button type="button" onClick={() => setDraft(undefined)}>Discard edit</button></span>}
 	</>;
+}
+
+function NetworkVariable({ architecture, item, raw, name, save }: {
+	architecture: Architecture; item: ReadyModule; raw: string; name: string; save: (raw: string) => void;
+}) {
+	const [pending, stage] = useState<string>();
+	const variables = architecture.variables ?? [];
+	const current = variables.find(v => v.name === name);
+	const options = variables.flatMap(variable => {
+		if (variable.sensitive || variable.ephemeral || !['object', 'any'].includes(variable.type)) { return []; }
+		const value = variable.value !== undefined ? variable.value : variable.defaultValue;
+		const rows = value ? subnetFields(item, JSON.stringify(value)) : [];
+		return rows && rows.length ? [{ variable, rows }] : [];
+	});
+	const selected = options.find(o => o.variable.id === (pending ?? current?.id));
+	return <div className="schema-field">
+		<strong>Network interfaces</strong>
+		<code>{raw.slice(1)}</code>
+		{selected && <ul>{selected.rows.map(row =>
+			<li key={JSON.stringify([row.nicKey, row.ipKey])}>{row.nic} · {row.ip} · {row.value || 'Subnet not set'}</li>)}</ul>}
+		<p className="field-help">This variable supplies the entire network. {selected?.variable.value === undefined ? 'Defaults may be overridden.' : 'Values shown are from this project.'}</p>
+		{current && !current.sensitive && !current.ephemeral && options.length > 0 && <VariablePicker name="network_interfaces"
+			variables={options.map(({ variable }) => ({ ...variable, value: undefined, defaultValue: undefined }))}
+			selectedId={pending ?? current.id} onSelect={id => stage(id === current.id ? undefined : id)}/>}
+		{pending && selected && <>
+			<p className="field-help">Use var.{selected.variable.name} for all interfaces on this VM, including IP addresses and security settings. The original variable stays unchanged.</p>
+			<button type="button" className="quiet-button" onClick={() => save(renameNetworkReference(raw, 'var.' + name, 'var.' + selected.variable.name))}>Apply network change</button>
+			<button type="button" className="quiet-button" onClick={() => stage(undefined)}>Cancel</button>
+		</>}
+	</div>;
 }
 
 function NetworkFields({ rows, save, editMap, resource, architecture, liveSchemas, expression }: {
@@ -122,7 +154,13 @@ export function ModuleFields({ resource, item, architecture, dispatch, liveSchem
 			setChoosing('');
 		}
 		const hidden = resource.setInFile?.includes(id);
-		const rows = name === 'network_interfaces' && raw && !hidden && !ref && !resource.meta?.count && !resource.meta?.forEach && !field.sensitive && !resource.fieldBindings?.[id] ? subnetFields(item, raw) : [];
+		const network = name === 'network_interfaces' && raw && !hidden && !ref && !resource.meta?.count &&
+			!resource.meta?.forEach && !field.sensitive && !resource.fieldBindings?.[id] && azureVmPilot(item);
+		const variable = network && wholeNetworkVariable(raw);
+		if (variable) {
+			return <NetworkVariable key={raw} architecture={architecture} item={item} name={variable} raw={raw} save={save}/>;
+		}
+		const rows = network ? subnetFields(item, raw) : [];
 		if (rows.length && !wholeMap) {
 			return <div key={name} className="form-section">
 				<strong>Network interfaces</strong>

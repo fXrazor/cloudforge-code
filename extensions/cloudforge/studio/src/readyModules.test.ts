@@ -206,3 +206,55 @@ test('the VM pilot splices a single subnet reference and preserves every other e
 		assert.deepEqual(subnetFields(item, invalid), []);
 	}
 });
+
+test('renames update only exact Azure subnet references in the same undo step', () => {
+	const item = readyModules.find(m => m.typeName === 'Azure/avm-res-compute-virtualmachine/azurerm@0.23.0')!;
+	const key = inputKey('network_interfaces');
+	const raw = `=merge(var.base, {
+		main = {
+			name = "azurerm_subnet.old.id"
+			ip_configurations = {
+				first = { private_ip_subnet_resource_id = azurerm_subnet.old.id }
+				next = { private_ip_subnet_resource_id = var.subnet }
+				last = { private_ip_subnet_resource_id = azurerm_subnet.old.id } # azurerm_subnet.old.id
+			}
+		}
+	})`;
+	assert.equal(subnetFields(item, raw).length, 3);
+	assert.equal(subnetFields(item, raw.replace('})', '}, var.wins)')).length, 0);
+	const vm: Resource = { ...resource, provider: 'azure', settings: { Source: item.address, Version: item.version, [key]: raw } };
+	const subnet: Resource = { ...resource, id: 'sub', kind: 'subnet', provider: 'azure', name: 'old', terraformName: 'old', settings: {} };
+	const variable = { id: 'v', name: 'subnet', type: 'string' as const, sensitive: false, description: '' };
+	const before = createHistory({ ...base, variables: [variable], resources: [vm, subnet], connections: [] });
+	const display = historyReducer(before, { type: 'update', id: 'sub', patch: { name: 'display' } });
+	assert.equal(display.present.resources[0].settings[key], raw);
+	const changed = historyReducer(before, { type: 'update', id: 'sub', patch: { terraformName: 'private_network' } });
+	const expected = raw.replaceAll('= azurerm_subnet.old.id', '= azurerm_subnet.private_network.id');
+	assert.equal(changed.present.resources[0].settings[key], expected);
+	const renamed = historyReducer(changed, { type: 'saveVariable', variable: { ...variable, name: 'new_subnet' } });
+	assert.equal(renamed.present.resources[0].settings[key], expected.replace('var.subnet', 'var.new_subnet'));
+	const undo = historyReducer(renamed, { type: 'undo' });
+	assert.equal(terraformCode(undo.present), terraformCode(changed.present));
+	assert.equal(terraformCode(historyReducer(undo, { type: 'undo' }).present), terraformCode(before.present));
+	const other = { ...subnet, settings: { note: 'var.subnet' } };
+	const blocked = createHistory({ ...before.present, resources: [vm, other] });
+	assert.equal(historyReducer(blocked, { type: 'saveVariable', variable: { ...variable, name: 'renamed' } }).present, blocked.present);
+});
+
+test('whole-map renames retain the wrapper, source variables and fixed version through save and undo', () => {
+	const item = readyModules.find(m => m.typeName === 'Azure/avm-res-compute-virtualmachine/azurerm@0.23.0')!;
+	const key = inputKey('network_interfaces');
+	const value = { primary: { name: 'nic', ip_configurations: { one: { name: 'primary', private_ip_subnet_resource_id: 'id' } } } };
+	const variable = { id: 'n', name: 'networks', type: 'object' as const, value, sensitive: false, description: '' };
+	for (const raw of ['=var.networks', '=tomap( var.networks )']) {
+		const vm: Resource = { ...resource, provider: 'azure', settings: { Source: item.address, Version: item.version, [key]: raw } };
+		const before = createHistory({ ...base, variables: [variable], resources: [vm], connections: [] });
+		const next = historyReducer(before, { type: 'saveVariable', variable: { ...variable, name: 'interfaces' } });
+		assert.equal(next.present.resources[0].settings[key], raw.replace('var.networks', 'var.interfaces'));
+		assert.equal(next.present.variables?.[0].value, value);
+		const saved = buildDraftSavePayload(next.present, 'main.tf', undefined, undefined, before.present);
+		assert.ok(saved.contents.includes('var.interfaces'));
+		assert.ok(saved.contents.includes(item.version));
+		assert.equal(terraformCode(historyReducer(next, { type: 'undo' }).present), terraformCode(before.present));
+	}
+});

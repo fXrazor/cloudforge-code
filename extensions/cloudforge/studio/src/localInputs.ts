@@ -165,12 +165,15 @@ export function resolveCalls(cache: InspectionCache, label: string, caller?: Fil
 		const literal = caller.attributes[name];
 		if (literal?.kind !== 'literal') { return undefined; }
 		const value = literal.value;
-		if (use.mode === 'countInput' && type === 'number' && typeof value === 'number' && Number.isInteger(value) && value > 0 && value <= 32) {
-			return Array.from({ length: value }, (_, i) => '[' + i + ']');
+		if (use.mode === 'enabledInput') { return type === 'bool' && value === true ? ['[0]'] : undefined; }
+		const list = Array.isArray(value) && type?.startsWith('list(') ? value : undefined;
+		const map = value && typeof value === 'object' && !Array.isArray(value) && type?.startsWith('map(') ? Object.keys(value) : undefined;
+		const count = use.mode === 'lengthInput' ? list?.length ?? map?.length : use.mode === 'countInput' && type === 'number' ? value : undefined;
+		if (typeof count === 'number' && Number.isInteger(count) && count > 0 && count <= 32) {
+			return Array.from({ length: count }, (_, i) => '[' + i + ']');
 		}
-		if (use.mode !== 'eachInput' || !value || typeof value !== 'object') { return undefined; }
-		const keys = Array.isArray(value) ? (type === 'set(string)' ? [...new Set(value)] : [])
-			: type?.startsWith('map(') ? Object.keys(value) : [];
+		const set = use.mode === 'eachInput' && type === 'set(string)' || use.mode === 'setInput' && type === 'list(string)';
+		const keys = set && Array.isArray(value) && value.length <= 512 ? [...new Set(value)] : (use.mode === 'eachInput' || use.mode === 'mapInput') ? map ?? [] : [];
 		if (!keys.length || keys.length > 32 || keys.some(key => typeof key !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(key))) { return undefined; }
 		return keys.sort().map(key => '[' + JSON.stringify(key) + ']');
 	}

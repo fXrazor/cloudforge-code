@@ -61,7 +61,7 @@ function record(value: unknown): value is Record<string, unknown> {
 	return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
-/** Only literal caller maps can be safely projected. Never substitute an expression or rebuild a NIC from defaults. */
+/** Keep expressions intact and edit only proven subnet leaves. Never rebuild a NIC from defaults. */
 export function subnetFields(item: ReadyModule, raw: string): SubnetRow[] {
 	if (!azureVmPilot(item)) { return []; }
 	if (raw.startsWith('=')) { return networkExpression(raw); }

@@ -649,7 +649,7 @@ export interface CanvasModuleInspection {
 	readonly moduleRevision?: string;
 	readonly callerRevision?: string;
 	readonly parentRevision?: string;
-	readonly directBindings?: readonly { readonly input: string; readonly inputPath?: readonly (string | number)[]; readonly mode?: 'alias' | 'lookup' | 'expression' | 'counted' | 'countInput' | 'eachInput'; readonly driver?: string; readonly count?: number; readonly address: string; readonly path: string }[];
+	readonly directBindings?: readonly { readonly input: string; readonly inputPath?: readonly (string | number)[]; readonly mode?: 'alias' | 'lookup' | 'expression' | 'counted' | 'countInput' | 'eachInput' | 'lengthInput' | 'setInput' | 'mapInput' | 'enabledInput'; readonly driver?: string; readonly count?: number; readonly address: string; readonly path: string }[];
 	readonly passedInputs: readonly string[];
 	readonly variables: readonly CanvasModuleVariable[];
 	readonly outputs: readonly CanvasModuleOutput[];
