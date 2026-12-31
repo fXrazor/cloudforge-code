@@ -192,3 +192,44 @@ test('literal counts expand by call path, require shared approval and never trun
 	assert.equal(inputDecision(field, uses, 'new', true).commit, true);
 	assert.ok(access(instances(32)));
 });
+
+test('caller literals drive dynamic instances without evaluating defaults or expressions', () => {
+	function resolve(typeExpr: string, value: unknown, sensitive = false) {
+		const driver = 'sites';
+		const mode = typeExpr === 'number' ? 'countInput' : 'eachInput';
+		const parent: HostModuleInspection = { ...inspection, passedInputs: [driver], variables: [field, { ...field, name: driver, typeExpr, sensitive }],
+			childModules: [{ name: 'vm', source, isLocal: true }],
+			directBindings: [{ input: 'subnet', address: 'module.vm', path: 'subnet', mode, driver }] };
+		const child = { ...inspection, modulePath: ['network', 'vm'], parentRevision: 'child', passedInputs: ['subnet'] };
+		return resolveCalls({ network: { loading: false, inspection: parent }, 'network.vm': { loading: false, inspection: child } },
+			'network', { ...caller, attributes: { ...caller.attributes, sites: { kind: 'literal', value } } }, resource)!;
+	}
+	const map = resolve('map(string)', { west: 'x', east: 'y' });
+	const uses = reviewUses(map, 'subnet');
+	assert.deepEqual(affectedResources(uses), ['east', 'west'].map(k => 'module.vm["' + k + '"].' + binding.address));
+	assert.equal(inputDecision(field, uses, 'updated').commit, false);
+	assert.equal(reviewUses(resolve('number', 3), 'subnet').length, 3);
+	assert.equal(reviewUses(resolve('set(string)', ['a', 'a', 'b']), 'subnet').length, 2);
+	for (const blocked of [resolve('number', 33), resolve('number', 'var.n'), resolve('map(string)', { key: 1 }, true),
+		resolve('map(string)', {}), resolve('map(string)', { 'x]': 'bad' })]) { assert.ok(access(blocked)); }
+});
+
+test('a deep count follows an unchanged caller argument and stops on a conversion or a staged edit', () => {
+	const size = { ...field, name: 'size', typeExpr: 'number' };
+	const child = (name: string) => ({ name, source, isLocal: true });
+	const link = (name: string, input: string, path = input) => ({ input, path, address: 'module.' + name });
+	const root: HostModuleInspection = { ...inspection, passedInputs: ['size'], variables: [field, size], childModules: [child('group')],
+		directBindings: [link('group', 'subnet'), link('group', 'size', 'copies')] };
+	const group: HostModuleInspection = { ...inspection, modulePath: ['network', 'group'], parentRevision: 'child',
+		passedInputs: ['subnet', 'copies'], variables: [field, { ...size, name: 'copies' }], childModules: [child('nic')],
+		directBindings: [{ ...link('nic', 'subnet'), mode: 'countInput', driver: 'copies' }] };
+	const nic = { ...inspection, modulePath: ['network', 'group', 'nic'], parentRevision: 'child', passedInputs: ['subnet'] };
+	const file: FileResourceValues = { ...caller, attributes: { ...caller.attributes, size: { kind: 'literal', value: 2 } } };
+	function resolve(parent: HostModuleInspection, base = resource) {
+		return resolveCalls({ network: { inspection: parent, loading: false }, 'network.group': { inspection: group, loading: false },
+			'network.group.nic': { inspection: nic, loading: false } }, 'network', file, base)!;
+	}
+	assert.deepEqual(affectedResources(reviewUses(resolve(root), 'subnet')), [0, 1].map(i => 'module.group.module.nic[' + i + '].' + binding.address));
+	assert.ok(access(resolve({ ...root, variables: [field, { ...size, typeExpr: 'string' }] })));
+	assert.ok(access(resolve(root, { ...resource, ...inputPatch(resource, 'size', '1') })));
+});

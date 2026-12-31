@@ -131,11 +131,49 @@ export function inputDecision(field: HostModuleVariable, uses: Uses, next: Local
 type InspectionCache = Record<string, { inspection: HostModuleInspection | null; loading: boolean; error?: string }>;
 
 /** Join only calls explicitly inspected in this project. Never infer an instance from its source. */
-export function resolveCalls(cache: InspectionCache, label: string) {
+export function resolveCalls(cache: InspectionCache, label: string, caller?: FileResourceValues, resource?: Resource) {
 	const root = cache[label]?.inspection;
 	if (!root?.directBindings?.some(use => use.address.startsWith('module.'))) { return root ?? null; }
 	const pending = new Map<string, string[]>();
 	let remaining = 512;
+	function instances(parent: HostModuleInspection, use: InputUse): string[] | undefined {
+		if (use.mode === 'counted') {
+			const count = use.count;
+			return count && Number.isInteger(count) && count > 0 && count <= 32
+				? Array.from({ length: count }, (_, i) => '[' + i + ']') : undefined;
+		}
+		if (!use.mode || use.mode === 'alias') { return ['']; }
+		let name = use.driver;
+		if (!name || name === use.input || caller?.address !== 'module.' + label) { return undefined; }
+		const type = parent.variables.find(v => v.name === name)?.typeExpr?.trim();
+		// Walk a driver back through direct pass-through arguments only. Each ancestor
+		// was checked during expansion. A conversion, alias or computed key is ambiguous.
+		let current = parent;
+		while (true) {
+			if (!validInput(name) || !current.passedInputs.includes(name) ||
+				!current.variables.some(v => v.name === name && !v.sensitive && v.typeExpr?.trim() === type)) { return undefined; }
+			if (current === root) { break; }
+			if (current.modulePath.length < 2) { return undefined; }
+			const ancestor = cache[current.modulePath.slice(0, -1).join('.')]?.inspection;
+			const address = 'module.' + current.modulePath.at(-1);
+			const sources = ancestor?.directBindings?.filter(b => b.address === address && b.path === name);
+			if (!ancestor || sources?.length !== 1 || sources[0].inputPath || sources[0].mode) { return undefined; }
+			name = sources[0].input;
+			current = ancestor;
+		}
+		if (resource?.localModuleEdits?.values[name] !== undefined) { return undefined; }
+		const literal = caller.attributes[name];
+		if (literal?.kind !== 'literal') { return undefined; }
+		const value = literal.value;
+		if (use.mode === 'countInput' && type === 'number' && typeof value === 'number' && Number.isInteger(value) && value > 0 && value <= 32) {
+			return Array.from({ length: value }, (_, i) => '[' + i + ']');
+		}
+		if (use.mode !== 'eachInput' || !value || typeof value !== 'object') { return undefined; }
+		const keys = Array.isArray(value) ? (type === 'set(string)' ? [...new Set(value)] : [])
+			: type?.startsWith('map(') ? Object.keys(value) : [];
+		if (!keys.length || keys.length > 32 || keys.some(key => typeof key !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(key))) { return undefined; }
+		return keys.sort().map(key => '[' + JSON.stringify(key) + ']');
+	}
 	function expand(parent: HostModuleInspection, input: string): Binding[] | undefined {
 		const result: Binding[] = [];
 		for (const use of reviewUses(parent, input)) {
@@ -150,7 +188,8 @@ export function resolveCalls(cache: InspectionCache, label: string) {
 			const key = path.join('.');
 			const entry = cache[key];
 			const child = entry?.inspection;
-			if (!ref?.isLocal || path.length > 8 || (use.mode && use.mode !== 'alias' && use.mode !== 'counted') || !validInput(use.path)) { return undefined; }
+			const suffixes = instances(parent, use);
+			if (!ref?.isLocal || path.length > 8 || !suffixes || !validInput(use.path)) { return undefined; }
 			if (!child || entry.loading || entry.error || child.modulePath.join('.') !== key ||
 				child.status !== 'local' || child.sourceKind !== 'local' || child.source !== ref.source ||
 				!parent.moduleRevision || child.parentRevision !== parent.moduleRevision ||
@@ -161,17 +200,14 @@ export function resolveCalls(cache: InspectionCache, label: string) {
 				return undefined;
 			}
 			if (!child.variables.some(v => v.name === use.path && !v.sensitive) || !child.passedInputs.includes(use.path)) { return undefined; }
-			const count = use.mode === 'counted' ? use.count : 1;
-			if (!count || !Number.isInteger(count) || count < 1 || count > 32) { return undefined; }
 			const leaves = expand(child, use.path);
 			if (!leaves?.length) { return undefined; }
 			for (const leaf of leaves) {
 				const parts = [...use.inputPath ?? [], ...leaf.inputPath ?? []];
 				if (parts.length > 8) { return undefined; }
-				remaining -= count - 1;
+				remaining -= suffixes.length - 1;
 				if (remaining < 0) { return undefined; }
-				for (let index = 0; index < count; index++) {
-					const instance = use.mode === 'counted' ? '[' + index + ']' : '';
+				for (const instance of suffixes) {
 					const address = use.address + instance + '.' + leaf.address;
 					const mode = leaf.mode ?? (use.mode === 'alias' ? 'alias' : undefined);
 					result.push({ ...leaf, address, input, mode, ...(parts.length ? { inputPath: parts } : {}) });

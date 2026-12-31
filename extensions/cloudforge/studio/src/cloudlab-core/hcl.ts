@@ -34,7 +34,7 @@ function lineOf(src: string, pos: number) {
   return n;
 }
 
-function tokenize(src: string): Tok[] {
+export function tokenize(src: string): Tok[] {
   const out: Tok[] = [];
   let i = 0;
   while (i < src.length) {

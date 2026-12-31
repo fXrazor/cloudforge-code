@@ -172,3 +172,37 @@ test('Azure VM 0.23.0 changes one keyed subnet in the caller and preserves other
 	}]);
 	assert.equal(terraformCode(reopened), saved.contents);
 });
+
+test('the VM pilot splices a single subnet reference and preserves every other expression and comment', () => {
+	const item = readyModules.find(m => m.typeName === 'Azure/avm-res-compute-virtualmachine/azurerm@0.23.0')!;
+	const raw = `={
+  "main-nic" = {
+    name = var.nic_name
+    ip_configurations = {
+      first = { name = "ip", private_ip_subnet_resource_id = azurerm_subnet.old.id } # keep this
+      second = { name = "ip2", private_ip_subnet_resource_id = var.subnet }
+      third = { name = "ip3", private_ip_subnet_resource_id = local.subnets[var.key] }
+      fourth = { name = "ip4", private_ip_subnet_resource_id = "literal" }
+    }
+  }
+}`;
+	const rows = subnetFields(item, raw);
+	assert.deepEqual(rows.map(r => r.ipKey), ['first', 'second', 'fourth']);
+	assert.equal(rows[0].reference, 'azurerm_subnet.old.id');
+	const next = rows[0].update('', 'var.new_id');
+	assert.equal(next, raw.replace('azurerm_subnet.old.id', 'var.new_id'));
+	assert.equal(rows[0].update('', 'var.id }'), raw);
+	assert.equal(rows[1].update('literal'), raw.replace('var.subnet ', '"literal" '));
+	assert.equal(rows[2].update('new'), raw.replace('"literal"', '"new"'));
+	const key = inputKey('network_interfaces');
+	const vm: Resource = { ...resource, provider: 'azure', settings: { Source: item.address, Version: item.version, [key]: raw } };
+	const before = createHistory({ ...base, resources: [vm], connections: [] });
+	const changed = historyReducer(before, { type: 'update', id: vm.id, patch: { settings: { ...vm.settings, [key]: next } } });
+	const saved = buildDraftSavePayload(changed.present, 'main.tf', undefined, undefined, before.present);
+	assert.equal(saved.contents, terraformCode(before.present).replace('azurerm_subnet.old.id', 'var.new_id'));
+	assert.ok(saved.contents.includes('# keep this'));
+	assert.equal(terraformCode(historyReducer(changed, { type: 'undo' }).present), terraformCode(before.present));
+	for (const invalid of [raw.slice(0, -1), raw.replace('second =', 'first ='), raw.replace('first =', '(var.key) ='), '=merge(var.nics, {})']) {
+		assert.deepEqual(subnetFields(item, invalid), []);
+	}
+});

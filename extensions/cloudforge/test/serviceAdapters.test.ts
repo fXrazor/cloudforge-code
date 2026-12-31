@@ -405,6 +405,11 @@ test('Stage 7 module inspection adapter and Webview requestModule validation san
 	const forwarded = { ...evidence, parentRevision: 'c'.repeat(64), inputUses: [forward] };
 	assert.deepEqual(parseModuleInspection(forwarded, 'Hub')?.directBindings, [forward]);
 	assert.equal(parseModuleInspection(forwarded, 'Hub')?.parentRevision, forwarded.parentRevision);
+	const dynamic = { ...forward, mode: 'eachInput', driver: binding.input };
+	assert.deepEqual(parseModuleInspection({ ...evidence, inputUses: [dynamic] }, 'Hub')?.directBindings, [dynamic]);
+	for (const patch of [{ driver: 'undeclared' }, { driver: undefined }, { mode: 'alias' }, { address: binding.address }, { count: 3 }]) {
+		assert.equal(parseModuleInspection({ ...evidence, inputUses: [{ ...dynamic, ...patch }] }, 'Hub'), undefined);
+	}
 	const counted = { ...forward, mode: 'counted', count: 2 };
 	assert.deepEqual(parseModuleInspection({ ...evidence, inputUses: [counted] }, 'Hub')?.directBindings, [counted]);
 	for (const patch of [{ count: 0 }, { count: undefined }, { count: 33 }, { count: 2.5 }, { address: binding.address }, { mode: 'alias' }]) {

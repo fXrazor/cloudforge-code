@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 import { useState, type Dispatch } from 'react';
 import type { Action, Architecture, Resource } from './model.ts';
-import { bindingKey, cyclicReferenceTargets } from './fieldBindings.ts';
+import { bindingKey, cyclicReferenceTargets, eligibleReferenceTargets } from './fieldBindings.ts';
 import { exportedAttributes } from './outputs.ts';
 import { resourceIdentity } from './resourceIdentity.ts';
 import { SchemaField } from './SchemaField.tsx';
@@ -44,24 +44,54 @@ function Literal({ raw, field, name, save }: { raw?: string; field: ModuleField;
 	</>;
 }
 
-function NetworkFields({ rows, save, editMap }: {
+function NetworkFields({ rows, save, editMap, resource, architecture, liveSchemas, expression }: {
+	resource: Resource; architecture: Architecture; liveSchemas?: LiveSchemaMap; expression: boolean;
 	rows: ReturnType<typeof subnetFields>; save: (raw: string) => void; editMap: () => void;
 }) {
-	const [draft, stage] = useState<{ index: number; value: string }>();
+	const [draft, stage] = useState<{ index: number; value: string; reference?: string }>();
+	const definition = { name: 'private_ip_subnet_resource_id', type: 'string' as const, required: false,
+		description: 'Azure resource ID of the subnet for this IP configuration.', refTypes: ['azurerm_subnet'], refAttr: 'id' };
+	const candidates = expression ? eligibleReferenceTargets(architecture, resource, definition, liveSchemas)
+		.filter(c => /^(?:data\.)?azurerm_subnet\.[\w-]+\.id$/.test(c.expression) && !c.resource.meta?.count && !c.resource.meta?.forEach) : [];
+	const variables = architecture.variables?.filter(v => !v.sensitive && v.type === 'string') ?? [];
+	const canApply = draft?.reference
+		? variables.some(v => 'var.' + v.name === draft.reference) || candidates.some(c => c.expression === draft.reference)
+		: !!draft?.value.trim();
+	function field(row: typeof rows[number], index: number) {
+		const reference = draft ? draft.reference : row.reference;
+		const variable = variables.find(v => 'var.' + v.name === reference);
+		const target = candidates.find(c => c.expression === reference);
+		if (reference && !variable && !target) {
+			return <p className="field-help">Configured in Terraform · <code>{reference}</code>. Reconnect this value before editing.</p>;
+		}
+		function select(next?: string) {
+			stage(next === row.reference && !row.value ? undefined : { index, value: '', reference: next });
+		}
+		return <SchemaField name={definition.name} definition={definition} value={draft?.value ?? row.value}
+			onChange={value => stage(!row.reference && value === row.value ? undefined : { index, value })}
+			variables={variables} binding={variable && { variableId: variable.id }}
+			onBind={expression ? id => {
+				const selected = variables.find(v => v.id === id);
+				if (!id || selected) { select(selected ? 'var.' + selected.name : undefined); }
+			} : undefined}
+			resourceReference={expression ? { resource, architecture, candidates,
+				binding: target && { refs: [{ resourceId: target.resource.id, attribute: target.attribute }] },
+				onSelect: refs => select(candidates.find(c => c.resource.id === refs?.[0]?.resourceId)?.expression),
+			} : undefined}/>;
+	}
 	return <>
 		{rows.map((row, index) => <details key={JSON.stringify([row.nicKey, row.ipKey])} className="form-section" open>
 			{draft && draft.index !== index ? <summary>{row.nic} · {row.ip}</summary> : <>
-				<summary><img width={16} height={16} alt="" src={'./assets/' + libraryIconPath('azure-network-interfaces')}/> {row.nic} ({row.nicKey}) · {row.ip} ({row.ipKey})</summary>
-				<SchemaField name="private_ip_subnet_resource_id" value={draft?.value ?? row.value} onChange={value => stage(value === row.value ? undefined : { index, value })}
-					definition={{ name: 'private_ip_subnet_resource_id', type: 'string', required: false, description: 'Azure resource ID of the subnet for this IP configuration.' }}/>
+				<summary><img width={16} height={16} alt="" src={'./assets/' + libraryIconPath('azure-network-interfaces')}/> {row.nic === row.nicKey ? row.nic : row.nic + ' (' + row.nicKey + ')'} · {row.ip === row.ipKey ? row.ip : row.ip + ' (' + row.ipKey + ')'}</summary>
+				{field(row, index)}
 				{draft && <>
 					<p className="field-help">This changes the subnet for {row.nic} / {row.ip}. The VM can also inherit its parent subscription from the first subnet.</p>
-					<button type="button" className="quiet-button" disabled={!draft.value.trim()} onClick={() => save(row.update(draft.value))}>Apply subnet change</button>
+					<button type="button" className="quiet-button" disabled={!canApply} onClick={() => save(row.update(draft.value, draft.reference))}>Apply subnet change</button>
 					<button type="button" className="quiet-button" onClick={() => stage(undefined)}>Cancel</button>
 				</>}
 			</>}
 		</details>)}
-		{!draft && <button type="button" className="quiet-button" onClick={editMap}>Edit full network input</button>}
+		{!draft && <button type="button" className="quiet-button" onClick={editMap}>{expression ? 'View network expression' : 'Edit full network input'}</button>}
 	</>;
 }
 
@@ -92,11 +122,18 @@ export function ModuleFields({ resource, item, architecture, dispatch, liveSchem
 			setChoosing('');
 		}
 		const hidden = resource.setInFile?.includes(id);
-		const rows = name === 'network_interfaces' && raw && !hidden && !expression && !field.sensitive && !resource.fieldBindings?.[id] ? subnetFields(item, raw) : [];
+		const rows = name === 'network_interfaces' && raw && !hidden && !ref && !resource.meta?.count && !resource.meta?.forEach && !field.sensitive && !resource.fieldBindings?.[id] ? subnetFields(item, raw) : [];
 		if (rows.length && !wholeMap) {
 			return <div key={name} className="form-section">
 				<strong>Network interfaces</strong>
-				<NetworkFields key={raw} rows={rows} save={save} editMap={() => setWholeMap(true)}/>
+				{expression && <p className="field-help">Only directly mapped subnets are shown. Calculated settings stay in Terraform.</p>}
+				<NetworkFields resource={resource} architecture={architecture} liveSchemas={liveSchemas} expression={!!expression} key={raw} rows={rows} save={save} editMap={() => setWholeMap(true)}/>
+			</div>;
+		}
+		if (rows.length && expression) {
+			return <div key={name} className="module-input">
+				<button type="button" className="quiet-button" onClick={() => setWholeMap(false)}>Show subnet fields</button>
+				<code>{expression}</code>
 			</div>;
 		}
 		return <div key={name} className="module-input">

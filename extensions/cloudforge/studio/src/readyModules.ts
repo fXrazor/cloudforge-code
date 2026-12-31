@@ -1,3 +1,4 @@
+import { networkExpression, type SubnetRow } from './networkExpression.ts';
 /* Generated metadata comes from the same reviewed pins as cloudforge_recall. */
 import catalogue from './moduleCatalogue.json' with { type: 'json' };
 import type { Provider, Resource } from './model.ts';
@@ -61,8 +62,9 @@ function record(value: unknown): value is Record<string, unknown> {
 }
 
 /** Only literal caller maps can be safely projected. Never substitute an expression or rebuild a NIC from defaults. */
-export function subnetFields(item: ReadyModule, raw: string) {
-	if (!azureVmPilot(item) || raw.startsWith('=')) { return []; }
+export function subnetFields(item: ReadyModule, raw: string): SubnetRow[] {
+	if (!azureVmPilot(item)) { return []; }
+	if (raw.startsWith('=')) { return networkExpression(raw); }
 	let network: unknown;
 	try { network = JSON.parse(raw); } catch { return []; }
 	if (!record(network)) { return []; }
