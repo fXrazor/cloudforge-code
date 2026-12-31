@@ -75,7 +75,10 @@ test('the settings that come with the ready-made rules are described and used', 
 	const read = (name: string) => readFileSync(new URL(`../resources/policies/${name}`, import.meta.url), 'utf8');
 	const settings = Object.keys(JSON.parse(read('company.json')).company);
 	assert.deepEqual(Object.keys(JSON.parse(read('company.schema.json')).properties.company.properties), settings);
+	// CrossGuard enforcement controls are evaluated by the Rust policy & remediation engine rather than company.rego.
+	const engineControls = new Set(['enforcement', 'enforce_on_build', 'default_tags', 'rule_levels']);
 	for (const name of settings) {
+		if (engineControls.has(name)) { continue; }
 		assert.ok(read('company.rego').includes(`settings.${name}`), name);
 	}
 });

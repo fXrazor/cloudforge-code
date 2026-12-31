@@ -89,6 +89,7 @@ export class Agents {
 	/** What CloudForge just brought to the front, and when. The page reports that back once, and it is not a choice of the person. */
 	private readonly brought = new Map<string, number>();
 	private live: AgentsArchitecture | undefined;
+	private togglingLive = false;
 	private known: LiveRoom = EMPTY_ROOM;
 	private renamed: CanvasAgents['renamed'] = [];
 	private drawn = '';
@@ -282,7 +283,8 @@ export class Agents {
 
 	/** Hands a summarized conversation from Workbench Chat directly to a chosen agent in CloudForge Agents. */
 	async handoffConversation(prompt: string, agent?: string): Promise<boolean> {
-		if (!this.server || !this.worktree || !this.shown) {
+		const open = this.host.architecture();
+		if (!this.server || !this.worktree || !this.shown || (open && this.shown.architectureId !== open.architectureId)) {
 			await this.show();
 		}
 		if (!this.server || !this.worktree || !prompt.trim()) { return false; }
@@ -429,7 +431,8 @@ export class Agents {
 
 	/** Launches a focused native Orca agent chat tab on the active architecture with a pre-built task prompt. */
 	async launchTask(task: AgentQuickTask, context: AgentQuickTaskContext = {}): Promise<boolean> {
-		if (!this.server || !this.worktree || !this.shown) {
+		const open = this.host.architecture();
+		if (!this.server || !this.worktree || !this.shown || (open && this.shown.architectureId !== open.architectureId)) {
 			await this.show();
 		}
 		if (!this.server || !this.worktree) { return false; }
@@ -537,23 +540,31 @@ export class Agents {
 	async setLive(on: boolean): Promise<void> {
 		const target = on ? this.shown : this.live;
 		if (!target || on === !!this.live) { return; }
-		if (on && !await this.host.confirmLive(target.name)) { return; }
-		const shared = (await this.read<Shared>('shared.json'))[target.architectureId];
-		const result = shared && await this.host.call('setMcpGrantLive', { grantId: shared.grantId, live: on });
-		if (on && !result?.ok) {
-			this.message = 'CloudForge could not turn on live editing. Stop CloudForge Agents, start it again and retry.';
+		this.togglingLive = true;
+		clearTimeout(this.timer);
+		this.timer = undefined;
+		try {
+			if (on && !await this.host.confirmLive(target.name)) { return; }
+			const shared = (await this.read<Shared>('shared.json'))[target.architectureId];
+			const result = shared && await this.host.call('setMcpGrantLive', { grantId: shared.grantId, live: on });
+			if (on && !result?.ok) {
+				this.message = 'CloudForge could not turn on live editing. Stop CloudForge Agents, start it again and retry.';
+				this.host.changed();
+				return;
+			}
+			this.message = '';
+			this.forgetLive();
+			if (on) {
+				this.live = target;
+				this.poll();
+			} else if (this.shown && this.host.canvas) {
+				this.scheduleWatch();
+			}
 			this.host.changed();
-			return;
+		} finally {
+			this.togglingLive = false;
+			if (!this.timer && this.watched()) { this.scheduleWatch(); }
 		}
-		this.message = '';
-		this.forgetLive();
-		if (on) {
-			this.live = target;
-			this.poll();
-		} else if (this.shown && this.host.canvas) {
-			this.scheduleWatch();
-		}
-		this.host.changed();
 	}
 
 	private forgetLive(): void {
@@ -570,7 +581,7 @@ export class Agents {
 	watchActive(architecture: AgentsArchitecture | undefined): void {
 		const same = this.active?.workspaceId === architecture?.workspaceId && this.active?.architectureId === architecture?.architectureId;
 		this.active = architecture;
-		if (!same && !this.live && !this.shown) {
+		if (!same && !this.live) {
 			this.known = EMPTY_ROOM;
 			this.renamed = [];
 			this.drawn = '';
@@ -581,7 +592,7 @@ export class Agents {
 	}
 
 	private watched(): AgentsArchitecture | undefined {
-		return this.live ?? (this.host.canvas ? (this.shown ?? this.active) : undefined);
+		return this.live ?? (this.host.canvas ? (this.active ?? this.shown) : undefined);
 	}
 
 	/** Gentle background watch so canvas `look`/`how` (and Workbench Chat `edit`) calls are answered even when Agents or Live editing is off. */
@@ -637,13 +648,13 @@ export class Agents {
 	private onCanvas(architecture: AgentsArchitecture, { id, agent, own, request }: LiveCanvasCall): void {
 		const { canvas } = this.host;
 		const key = `${architecture.architectureId}:${id}`;
-		if (!canvas || this.canvasTaken.has(key)) { return; }
+		const isEdit = request.op === 'edit';
+		if (!canvas || this.canvasTaken.has(key) || (isEdit && !own && this.togglingLive)) { return; }
 		this.canvasTaken.add(key);
 		if (this.canvasTaken.size > 200) {
 			const first = this.canvasTaken.values().next().value;
 			if (first !== undefined) { this.canvasTaken.delete(first); }
 		}
-		const isEdit = request.op === 'edit';
 		this.canvasTurn = this.canvasTurn.then(async () => {
 			if (isEdit && this.live !== architecture && !own) {
 				const refused = await this.host.call('answerLiveCanvas', {

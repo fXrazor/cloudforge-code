@@ -865,8 +865,11 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	private fillAgents(panel: WebviewPanel): void {
 		this.agentsPanel = panel;
 		panel.iconPath = new ThemeIcon('organization');
-		this.disposables.push(panel.webview.onDidReceiveMessage(message => { void this.onAgentsMessage(message, panel.webview); }));
-		panel.onDidDispose(() => { this.agentsPanel = undefined; });
+		const messageListener = panel.webview.onDidReceiveMessage(message => { void this.onAgentsMessage(message, panel.webview); });
+		panel.onDidDispose(() => {
+			messageListener.dispose();
+			if (this.agentsPanel === panel) { this.agentsPanel = undefined; }
+		});
 		panel.webview.html = buildAgentsHtml(randomBytes(16).toString('base64'), panel.webview.cspSource);
 		if (this.host.getGraph()) { void this.agentStudio.show(); }
 	}
@@ -1141,6 +1144,9 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	/** Opens CloudForge Agents and starts a focused chat on the resource currently selected on the canvas. */
 	async handSelectedToAgents(): Promise<void> {
 		await this.openAgents();
+		if (this.host.getGraph()) {
+			await this.agentStudio.show();
+		}
 		await this.launchAgentsTask('selectedBlock');
 	}
 
@@ -1258,6 +1264,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 
 	private syncActiveCanvasWatch(): void {
 		const graph = this.host.getGraph();
+		this.agUiFolder = undefined;
 		this.agentStudio.watchActive(graph ? {
 			workspaceId: graph.workspaceId,
 			architectureId: graph.architectureId,
@@ -1265,8 +1272,6 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		} : undefined);
 		if (graph) {
 			void this.refreshAgUiRegistration(graph);
-		} else {
-			this.agUiFolder = undefined;
 		}
 	}
 
