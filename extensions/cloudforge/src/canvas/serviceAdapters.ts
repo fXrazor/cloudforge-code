@@ -1934,22 +1934,28 @@ export function parseModuleInspection(value: unknown, architectureName: string):
 	const moduleLabel = `${architectureName} / module.${modulePath.join('.')}`;
 	const graph = value.status === 'local' ? parseChildModuleGraph(value.graph, moduleLabel) : null;
 	const moduleRevision = isSha256(value.moduleRevision) ? value.moduleRevision : undefined;
-	const directBindings: { input: string; inputPath?: string[]; address: string; path: string }[] = [];
-	if (value.directBindings !== undefined) {
+	const directBindings: Array<NonNullable<CanvasModuleInspection['directBindings']>[number]> = [];
+	const extended = value.inputUses !== undefined;
+	if (extended && value.directBindings !== undefined) { return undefined; }
+	const uses = extended ? value.inputUses : value.directBindings;
+	if (uses !== undefined) {
 		if (!graph || graph.sourceRevision !== moduleRevision || value.sourceKind !== 'local' ||
 			graph.workspaceId !== value.workspaceId || graph.architectureId !== value.architectureId ||
-			!isSha256(value.sourceRevision) || !Array.isArray(value.directBindings) || value.directBindings.length > 512 ||
+			!isSha256(value.sourceRevision) || !Array.isArray(uses) || uses.length > 512 ||
 			!Array.isArray(value.variables) || variables.length !== value.variables.length ||
 			new Set(variables.map(item => item.name)).size !== variables.length) { return undefined; }
 		const addresses = new Set(graph.nodes.filter(node => node.kind === 'resource').map(node => node.resourceType + '.' + node.name));
-		for (const binding of value.directBindings) {
+		for (const binding of uses) {
 			if (!isRecord(binding) || !isNonEmptyString(binding.input, 128) || !isNonEmptyString(binding.address, 257) ||
-				!isNonEmptyString(binding.path, 257) || !/^[\w-]+(?:\.[\w-]+)?$/.test(binding.path) ||
+				!isNonEmptyString(binding.path, 1031) || !/^[\w-]{1,128}(?:\.[\w-]{1,128}){0,7}$/.test(binding.path) ||
 				!addresses.has(binding.address) || !variables.some(v => v.name === binding.input && !v.sensitive)) { return undefined; }
 			const parts = binding.inputPath;
+			const mode = binding.mode;
+			if (mode !== undefined && (!extended || (mode !== 'alias' && mode !== 'lookup' && mode !== 'expression'))) { return undefined; }
+			if ((mode === 'lookup' || mode === 'expression') && parts !== undefined) { return undefined; }
 			if (parts !== undefined && (!Array.isArray(parts) || !parts.length || parts.length > 8 ||
-				!parts.every(part => isNonEmptyString(part, 128) && /^[\w-]+$/.test(part)))) { return undefined; }
-			directBindings.push({ input: binding.input, ...(parts ? { inputPath: [...parts] } : {}), address: binding.address, path: binding.path });
+				!parts.every(part => typeof part === 'number' ? extended && Number.isInteger(part) && part >= 0 && part <= 65535 : isNonEmptyString(part, 128) && /^[\w-]+$/.test(part)))) { return undefined; }
+			directBindings.push({ input: binding.input, ...(mode ? { mode } : {}), ...(parts ? { inputPath: [...parts] } : {}), address: binding.address, path: binding.path });
 		}
 	}
 
@@ -1959,7 +1965,7 @@ export function parseModuleInspection(value: unknown, architectureName: string):
 		sourceKind: value.sourceKind,
 		source: value.source,
 		...(moduleRevision ? { moduleRevision } : {}),
-		...(value.directBindings !== undefined && isSha256(value.sourceRevision) ? { directBindings, callerRevision: value.sourceRevision } : {}),
+		...(uses !== undefined && isSha256(value.sourceRevision) ? { directBindings, callerRevision: value.sourceRevision } : {}),
 		passedInputs,
 		variables,
 		outputs,

@@ -403,6 +403,13 @@ test('Stage 7 module inspection adapter and Webview requestModule validation san
 	const binding = { input: 'resource_group_name', address: 'azurerm_virtual_network.vnet', path: 'resource_group_name' };
 	const updated = { ...evidence, directBindings: [binding] };
 	assert.deepEqual(parseModuleInspection(updated, 'Hub')?.directBindings, [binding]);
+	const indexed = { ...binding, mode: 'alias', inputPath: ['nics', 0, 'subnet'] };
+	const extended = { ...evidence, inputUses: [indexed, { ...binding, mode: 'lookup' }] };
+	assert.deepEqual(parseModuleInspection(extended, 'Hub')?.directBindings, extended.inputUses);
+	assert.equal(parseModuleInspection({ ...extended, directBindings: [binding] }, 'Hub'), undefined);
+	for (const bad of [{ mode: 'write' }, { mode: 'expression' }, { inputPath: [-1] }, { inputPath: [65536] }, { inputPath: [0.5] }]) {
+		assert.equal(parseModuleInspection({ ...evidence, inputUses: [{ ...indexed, ...bad }] }, 'Hub'), undefined);
+	}
 	const member = { ...binding, inputPath: ['network', 'subnet'] };
 	assert.deepEqual(parseModuleInspection({ ...updated, directBindings: [member] }, 'Hub')?.directBindings, [member]);
 	for (const inputPath of [[], ['..'], ['x.y'], 'x', Array(9).fill('x')]) {
