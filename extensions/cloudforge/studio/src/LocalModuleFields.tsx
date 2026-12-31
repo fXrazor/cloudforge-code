@@ -29,7 +29,7 @@ export function LocalModuleFields(props: Props) {
 				return <div key={name}><strong>{name}</strong> <small>{field.sensitive ? 'Sensitive' : moduleShape(field.typeExpr)?.kind}</small>
 					<p className="field-help">{reason}</p>{usage}</div>;
 			}
-			return <Input key={[resource.id, revision, inspection.moduleRevision, name].join(':')} {...props} field={field} uses={uses}/>;
+			return <Input key={[resource.id, revision, inspection.moduleRevision, name, JSON.stringify(uses)].join(':')} {...props} field={field} uses={uses}/>;
 		})}
 	</>;
 }
@@ -45,7 +45,7 @@ function Input({ resource, architecture, dispatch, inspection, caller, onManageV
 	const structured = !['string', 'bool'].includes(shape.kind);
 	let native: AttrDef | undefined;
 	for (const first of uses) {
-		let attrs = getDef(first.address.split('.')[0])?.attributes;
+		let attrs = getDef(first.address.split('.').at(-2)!)?.attributes;
 		let child: AttrDef | undefined;
 		for (const part of first.path.split('.')) {
 			child = attrs?.find(attr => attr.name === part);

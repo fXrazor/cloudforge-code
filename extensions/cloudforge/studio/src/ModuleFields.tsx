@@ -7,7 +7,9 @@ import type { Action, Architecture, Resource } from './model.ts';
 import { bindingKey, cyclicReferenceTargets } from './fieldBindings.ts';
 import { exportedAttributes } from './outputs.ts';
 import { resourceIdentity } from './resourceIdentity.ts';
-import { inputKey, moduleKind, type ModuleField, type ReadyModule } from './readyModules.ts';
+import { SchemaField } from './SchemaField.tsx';
+import { libraryIconPath } from './iconLibrary.ts';
+import { subnetFields, inputKey, moduleKind, type ModuleField, type ReadyModule } from './readyModules.ts';
 import { ModuleContents } from './ModuleImport.tsx';
 import type { LiveSchemaMap } from './liveSchema.ts';
 
@@ -42,9 +44,31 @@ function Literal({ raw, field, name, save }: { raw?: string; field: ModuleField;
 	</>;
 }
 
+function NetworkFields({ rows, save, editMap }: {
+	rows: ReturnType<typeof subnetFields>; save: (raw: string) => void; editMap: () => void;
+}) {
+	const [draft, stage] = useState<{ index: number; value: string }>();
+	return <>
+		{rows.map((row, index) => <details key={JSON.stringify([row.nicKey, row.ipKey])} className="form-section" open>
+			{draft && draft.index !== index ? <summary>{row.nic} · {row.ip}</summary> : <>
+				<summary><img width={16} height={16} alt="" src={'./assets/' + libraryIconPath('azure-network-interfaces')}/> {row.nic} ({row.nicKey}) · {row.ip} ({row.ipKey})</summary>
+				<SchemaField name="private_ip_subnet_resource_id" value={draft?.value ?? row.value} onChange={value => stage(value === row.value ? undefined : { index, value })}
+					definition={{ name: 'private_ip_subnet_resource_id', type: 'string', required: false, description: 'Azure resource ID of the subnet for this IP configuration.' }}/>
+				{draft && <>
+					<p className="field-help">This changes the subnet for {row.nic} / {row.ip}. The VM can also inherit its parent subscription from the first subnet.</p>
+					<button type="button" className="quiet-button" disabled={!draft.value.trim()} onClick={() => save(row.update(draft.value))}>Apply subnet change</button>
+					<button type="button" className="quiet-button" onClick={() => stage(undefined)}>Cancel</button>
+				</>}
+			</>}
+		</details>)}
+		{!draft && <button type="button" className="quiet-button" onClick={editMap}>Edit full network input</button>}
+	</>;
+}
+
 export function ModuleFields({ resource, item, architecture, dispatch, liveSchemas }: {
 	resource: Resource; item: ReadyModule; architecture: Architecture; dispatch: Dispatch<Action>; liveSchemas?: LiveSchemaMap;
 }) {
+	const [wholeMap, setWholeMap] = useState(false);
 	const [query, setQuery] = useState('');
 	const [choosing, setChoosing] = useState('');
 	const inputs = Object.entries(item.inputs);
@@ -68,7 +92,15 @@ export function ModuleFields({ resource, item, architecture, dispatch, liveSchem
 			setChoosing('');
 		}
 		const hidden = resource.setInFile?.includes(id);
+		const rows = name === 'network_interfaces' && raw && !hidden && !expression && !field.sensitive && !resource.fieldBindings?.[id] ? subnetFields(item, raw) : [];
+		if (rows.length && !wholeMap) {
+			return <div key={name} className="form-section">
+				<strong>Network interfaces</strong>
+				<NetworkFields key={raw} rows={rows} save={save} editMap={() => setWholeMap(true)}/>
+			</div>;
+		}
 		return <div key={name} className="module-input">
+			{!!rows.length && <button type="button" className="quiet-button" onClick={() => setWholeMap(false)}>Show subnet fields</button>}
 			<strong>{name}{field.required && ' · required'}</strong>
 			<small>{moduleKind(field)}{field.sensitive && ' · sensitive'}</small>
 			{hidden ? <p>Protected value set in Terraform.</p> : <>

@@ -50,6 +50,44 @@ export function moduleFor(resource: Resource) {
 	return readyModules.find(item => item.address === resource.settings.Source && item.version === resource.settings.Version);
 }
 
+// Verified against locals.networking.tf at the exact catalogue commit.
+export function azureVmPilot(item?: ReadyModule) {
+	return item?.typeName === 'Azure/avm-res-compute-virtualmachine/azurerm@0.23.0' &&
+		item.source === 'https://github.com/Azure/terraform-azurerm-avm-res-compute-virtualmachine/tree/69e0d22d9a034a34e3f33fd535c31b2a76ffae1e';
+}
+
+function record(value: unknown): value is Record<string, unknown> {
+	return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+/** Only literal caller maps can be safely projected. Never substitute an expression or rebuild a NIC from defaults. */
+export function subnetFields(item: ReadyModule, raw: string) {
+	if (!azureVmPilot(item) || raw.startsWith('=')) { return []; }
+	let network: unknown;
+	try { network = JSON.parse(raw); } catch { return []; }
+	if (!record(network)) { return []; }
+	const original = network;
+	const rows = [];
+	for (const [nicKey, nic] of Object.entries(original)) {
+		if (!record(nic) || typeof nic.name !== 'string' || !record(nic.ip_configurations)) { return []; }
+		const configs = nic.ip_configurations;
+		for (const [ipKey, ip] of Object.entries(configs)) {
+			if (!record(ip) || typeof ip.name !== 'string') { return []; }
+			const value = ip.private_ip_subnet_resource_id;
+			if (value != null && typeof value !== 'string') { return []; }
+			rows.push({
+				nicKey, ipKey, nic: nic.name, ip: ip.name, value: value ?? '',
+				update: (subnet: string) => JSON.stringify({
+					...original, [nicKey]: { ...nic, ip_configurations: {
+						...configs, [ipKey]: { ...ip, private_ip_subnet_resource_id: subnet },
+					} },
+				}),
+			});
+		}
+	}
+	return rows;
+}
+
 export function moduleMatches(query: string, semantic: string[], provider?: Provider) {
 	const words = query.toLowerCase().split(/\s+/).filter(word => word && !['ready-made', 'module', 'modules'].includes(word));
 	const visible = readyModules.filter(item => !provider || item.provider === provider);

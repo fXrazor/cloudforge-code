@@ -544,6 +544,8 @@ export interface HostModuleInspection {
 	readonly source: string;
 	readonly moduleRevision?: string;
 	readonly callerRevision?: string;
+	readonly pendingCalls?: readonly (readonly string[])[];
+	readonly parentRevision?: string;
 	readonly directBindings?: readonly { readonly input: string; readonly inputPath?: readonly (string | number)[]; readonly mode?: 'alias' | 'lookup' | 'expression'; readonly address: string; readonly path: string }[];
 	readonly passedInputs: readonly string[];
 	readonly variables: readonly HostModuleVariable[];

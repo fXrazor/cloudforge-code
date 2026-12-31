@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { sampleArchitecture } from './fixture.ts';
 import { createHistory, historyReducer, type Resource } from './model.ts';
-import { customSource, orderModules, requiredInputs, inputKey, moduleFor, moduleMatches, moduleOutputs, readyModules } from './readyModules.ts';
+import { resourceGraphic } from './resourceGraphic.ts';
+import { subnetFields, customSource, orderModules, requiredInputs, inputKey, moduleFor, moduleMatches, moduleOutputs, readyModules } from './readyModules.ts';
 import { bindingKey, eligibleReferenceTargets, fieldDefinition } from './fieldBindings.ts';
 import { hydrateResourceValues } from './resourceValues.ts';
 import type { HostGraphSnapshot } from './webviewBridge.ts';
@@ -129,4 +130,45 @@ test('a reviewed nested edit is one undoable change to the caller and escapes in
 	assert.equal(terraformCode(historyReducer(undo, { type: 'redo' }).present), text);
 	const reset = historyReducer(changed, { type: 'update', id: nic.id, patch: inputPatch(changed.present.resources[0], 'network', undefined) });
 	assert.equal(terraformCode(reset.present), terraformCode(before.present));
+});
+
+test('Azure VM 0.23.0 changes one keyed subnet in the caller and preserves other NICs, defaults and Undo', () => {
+	const item = readyModules.find(m => m.typeName === 'Azure/avm-res-compute-virtualmachine/azurerm@0.23.0')!;
+	const key = inputKey('network_interfaces');
+	const network = {
+		second: { name: 'nic-b', ip_configurations: { a: { name: 'primary', private_ip_subnet_resource_id: 'untouched' } } },
+		first: { name: 'nic-a', ip_configurations: {
+			b: { name: 'backup', private_ip_address: '10.0.0.4' },
+			a: { name: 'primary', private_ip_subnet_resource_id: 'old-subnet', is_primary_ipconfiguration: true },
+		} },
+	};
+	const raw = JSON.stringify(network);
+	const vm: Resource = { ...resource, provider: 'azure', settings: { Source: item.address, Version: item.version, [key]: raw } };
+	assert.match(resourceGraphic(vm).icon, /azure-virtual-machine.svg$/);
+	const iconOverride = { provider: 'azure' as const, icon: 'custom.svg', label: 'Custom' };
+	assert.equal(resourceGraphic({ ...vm, iconOverride }).icon, iconOverride.icon);
+	assert.deepEqual(subnetFields({ ...item, source: 'other' }, raw), []);
+	for (const invalid of ['=var.network', '{', '[]', '{"a":null}']) { assert.deepEqual(subnetFields(item, invalid), []); }
+	const row = subnetFields(item, raw).find(r => r.nicKey === 'first' && r.ipKey === 'a')!;
+	assert.equal(row.value, 'old-subnet');
+	const value = row.update('new-subnet');
+	assert.equal(value, raw.replace('old-subnet', 'new-subnet'));
+	const before = createHistory({ ...base, resources: [vm], connections: [] });
+	const changed = historyReducer(before, { type: 'update', id: vm.id, patch: { settings: { ...vm.settings, [key]: value } } });
+	const saved = buildDraftSavePayload(changed.present, 'main.tf', undefined, undefined, before.present);
+	const original = terraformCode(before.present);
+	assert.ok(saved.contents.includes('new-subnet'));
+	assert.equal(saved.contents, original.replace('old-subnet', 'new-subnet'));
+	assert.doesNotMatch(saved.contents, /create_public_ip_address|data_disk_managed_disks|admin_password/);
+	const undo = historyReducer(changed, { type: 'undo' });
+	assert.equal(terraformCode(undo.present), original);
+	assert.equal(terraformCode(historyReducer(undo, { type: 'redo' }).present), saved.contents);
+	const snapshot = { nodes: [{ id: 'net', kind: 'module', name: 'network' }] } as unknown as HostGraphSnapshot;
+	const reopened = hydrateResourceValues({ ...before.present, resources: [{ ...vm, settings: {} }] }, snapshot, [{
+		address: 'module.network', file: 'main.tf', blocks: [], attributes: {
+			source: { kind: 'literal', value: item.address }, version: { kind: 'literal', value: item.version },
+			network_interfaces: { kind: 'literal', value: JSON.parse(value) },
+		},
+	}]);
+	assert.equal(terraformCode(reopened), saved.contents);
 });

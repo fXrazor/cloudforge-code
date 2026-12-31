@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { affectedResources, formatUse, reviewUses, inputDecision, inputAccess, inputPatch, validInput } from './localInputs.ts';
+import { resolveCalls, affectedResources, formatUse, reviewUses, inputDecision, inputAccess, inputPatch, validInput } from './localInputs.ts';
 import type { Resource } from './model.ts';
 import type { HostModuleInspection } from './webviewBridge.ts';
 import type { FileResourceValues } from './resourceValues.ts';
@@ -129,4 +129,47 @@ test('review follows child dependencies once, stops at cycles and excludes unrel
 	assert.equal(inputDecision(field, uses, 'new').commit, false);
 	assert.equal(inputDecision(field, uses, 'new', true).commit, true);
 	assert.equal(inputDecision(field, uses.slice(1), 'new', true).commit, false);
+});
+
+test('nested calls to the same source require matching revisions and review by full instance path', () => {
+	const call = (name: string) => ({ ...binding, address: 'module.' + name, path: 'subnet' });
+	const nested = (names: string[], parent = inspection) => ({
+		...parent, childModules: names.map(name => ({ name, source, isLocal: true })), directBindings: names.map(call),
+	});
+	const entry = (path: string[], item = inspection) => ({ loading: false, inspection: {
+		...item, modulePath: ['network', ...path], parentRevision: 'child', passedInputs: path.length ? ['subnet'] : [],
+	} });
+	const cache = {
+		network: entry([], nested(['east', 'west'])),
+		'network.east': entry(['east'], nested(['vm'])),
+		'network.east.vm': entry(['east', 'vm']),
+		'network.west': entry(['west']),
+	};
+	const result = resolveCalls(cache, 'network')!;
+	assert.equal(access(result), undefined);
+	const uses = reviewUses(result, field.name);
+	assert.deepEqual(affectedResources(uses), ['module.east.module.vm.' + binding.address, 'module.west.' + binding.address]);
+	assert.equal(inputDecision(field, uses, 'new').commit, false);
+	assert.equal(inputDecision(field, uses, 'new', true).commit, true);
+	const leaf = cache['network.east.vm'].inspection;
+	for (const patch of [{ parentRevision: 'stale' }, { callerRevision: 'old' }, { variables: [{ ...field, sensitive: true }] },
+		{ modulePath: ['network', 'west'] }, { graph: { ...graph, architectureId: 'other' } }]) {
+		const stale = resolveCalls({ ...cache, 'network.east.vm': { loading: false, inspection: { ...leaf, ...patch } } }, 'network')!;
+		assert.ok(access(stale));
+	}
+	const repeated = entry([], { ...inspection, directBindings: [binding, { ...call('west'), mode: 'expression' }] });
+	assert.ok(access(resolveCalls({ ...cache, network: repeated }, 'network')!));
+});
+
+test('a forwarded list member keeps the index and combines the child attribute path', () => {
+	const parent = { ...inspection, childModules: [{ name: 'vm', source, isLocal: true }],
+		directBindings: [{ input: 'network', inputPath: ['nics', 1], address: 'module.vm', path: 'subnet' }] };
+	const root = { network: { loading: false, inspection: parent } };
+	assert.deepEqual(resolveCalls(root, 'network')?.pendingCalls, [['network', 'vm']]);
+	const child: HostModuleInspection = { ...inspection, modulePath: ['network', 'vm'], parentRevision: 'child',
+		passedInputs: ['subnet'], variables: [{ ...field, typeExpr: 'object({ id = string })' }],
+		directBindings: [{ ...binding, inputPath: ['id'], mode: 'alias' }] };
+	const resolved = resolveCalls({ ...root, 'network.vm': { loading: false, inspection: child } }, 'network');
+	assert.deepEqual(resolved?.directBindings, [{ ...binding, input: 'network', address: 'module.vm.' + binding.address,
+		inputPath: ['nics', 1, 'id'], mode: 'alias' }]);
 });

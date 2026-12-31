@@ -77,6 +77,7 @@ const primaryParameters: Readonly<Record<string, readonly string[]>> = {
 };
 
 export interface ResourceModuleInspectionProps {
+	readonly onInspectPath?: (path: readonly string[]) => void;
 	readonly revision?: string;
 	readonly caller?: import('./resourceValues.ts').FileResourceValues;
 	readonly loading: boolean;
@@ -663,6 +664,8 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 								{architecture && !moduleInspection.loading && !moduleInspection.error && <LocalModuleFields
 									resource={resource} architecture={architecture} dispatch={dispatch} inspection={moduleInspection.inspection}
 									caller={moduleInspection.caller} revision={moduleInspection.revision} onManageVariables={onManageVariables} liveSchemas={liveSchemas}/>}
+								{moduleInspection.onInspectPath && moduleInspection.inspection.pendingCalls?.map(path =>
+									<button type="button" className="quiet-button" key={path.join('.')} onClick={() => moduleInspection.onInspectPath?.(path)}>Inspect {path.join(' → ')}</button>)}
 								{moduleInspection.inspection.outputs.length > 0 && (
 									<div className="module-inspect-group">
 										<strong>Outputs ({moduleInspection.inspection.outputs.length})</strong>

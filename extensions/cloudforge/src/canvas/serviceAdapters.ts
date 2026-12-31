@@ -1945,6 +1945,13 @@ export function parseModuleInspection(value: unknown, architectureName: string):
 			!Array.isArray(value.variables) || variables.length !== value.variables.length ||
 			new Set(variables.map(item => item.name)).size !== variables.length) { return undefined; }
 		const addresses = new Set(graph.nodes.filter(node => node.kind === 'resource').map(node => node.resourceType + '.' + node.name));
+		if (extended) {
+			for (const child of childModules) {
+				if (graph.nodes.some(node => node.kind === 'module' && node.name === child.name)) {
+					addresses.add('module.' + child.name);
+				}
+			}
+		}
 		for (const binding of uses) {
 			if (!isRecord(binding) || !isNonEmptyString(binding.input, 128) || !isNonEmptyString(binding.address, 257) ||
 				!isNonEmptyString(binding.path, 1031) || !/^[\w-]{1,128}(?:\.[\w-]{1,128}){0,7}$/.test(binding.path) ||
@@ -1965,6 +1972,7 @@ export function parseModuleInspection(value: unknown, architectureName: string):
 		sourceKind: value.sourceKind,
 		source: value.source,
 		...(moduleRevision ? { moduleRevision } : {}),
+		...(isSha256(value.parentRevision) ? { parentRevision: value.parentRevision } : {}),
 		...(uses !== undefined && isSha256(value.sourceRevision) ? { directBindings, callerRevision: value.sourceRevision } : {}),
 		passedInputs,
 		variables,

@@ -16,6 +16,7 @@ export function validInput(name: string) {
 
 export function inputAccess(resource: Resource, inspection: HostModuleInspection, revision: string | undefined, caller: FileResourceValues | undefined, field: HostModuleVariable) {
 	const label = resource.terraformName ?? resource.name;
+	if (resource.meta?.count || resource.meta?.forEach) { return 'Repeated calls need an instance selection. Edit in Terraform.'; }
 	if (!inspection.directBindings) { return 'This inspection has no field mappings. Inputs are read-only.'; }
 	if (resource.kind !== 'module' || inspection.status !== 'local' || inspection.sourceKind !== 'local' ||
 		!inspection.moduleRevision || inspection.graph?.sourceRevision !== inspection.moduleRevision ||
@@ -30,7 +31,7 @@ export function inputAccess(resource: Resource, inspection: HostModuleInspection
 	const shape = moduleShape(field.typeExpr);
 	if (!shape) { return 'Edit this type in Terraform.'; }
 	const uses = inspection.directBindings.filter(item => item.input === field.name);
-	if (!uses.length) { return 'No verified field mapping.'; }
+	if (!uses.length || uses.some(use => /^module\.[^.]+$/.test(use.address))) { return 'No verified field mapping. Nested or repeated calls need a complete, unambiguous inspection.'; }
 	if (!uses.some(reversible)) { return 'The child computes this value. Edit the caller in Terraform.'; }
 	if (uses.some(use => use.path.split('.').some(part => isSensitiveProperty(part)))) { return 'Protected child field.'; }
 	if (uses.some(use => !memberShape(shape, use.inputPath))) { return 'Unknown input member. Edit in Terraform.'; }
@@ -75,7 +76,7 @@ export type InputUse = Omit<Binding, 'mode'> & { mode?: Binding['mode'] | 'downs
 type Uses = readonly InputUse[];
 
 export function reversible(use: InputUse) {
-	return use.mode === undefined || use.mode === 'alias';
+	return !/^module\.[^.]+$/.test(use.address) && (use.mode === undefined || use.mode === 'alias');
 }
 
 export function formatUse(use: InputUse) {
@@ -100,7 +101,7 @@ export function reviewUses(inspection: HostModuleInspection, input: string): Inp
 		list.push(edge.toId);
 		edges.set(edge.fromId, list);
 	}
-	const visited = new Set(graph.nodes.filter(node => node.kind === 'resource' && addresses.has(node.resourceType + '.' + node.name)).map(node => node.id));
+	const visited = new Set(graph.nodes.filter(node => addresses.has((node.kind === 'module' ? 'module' : node.resourceType) + '.' + node.name)).map(node => node.id));
 	for (const id of visited) {
 		for (const target of edges.get(id) ?? []) { visited.add(target); }
 	}
@@ -125,4 +126,56 @@ export function inputDecision(field: HostModuleVariable, uses: Uses, next: Local
 	if (!shape || field.sensitive || !validInput(field.name) || !uses.some(reversible) || uses.some(use => use.input !== field.name || !memberShape(shape, use.inputPath))) { return { error: 'Refresh the inspection.', commit: false }; }
 	const issue = next && typeof next === 'object' && 'json' in next ? nestedIssue(next.json, shape, uses.map(use => use.inputPath ?? [])) : undefined;
 	return { error: issue, commit: !issue && (approved || affectedResources(uses).length === 1) };
+}
+
+type InspectionCache = Record<string, { inspection: HostModuleInspection | null; loading: boolean; error?: string }>;
+
+/** Join only calls explicitly inspected in this project. Never infer an instance from its source. */
+export function resolveCalls(cache: InspectionCache, label: string) {
+	const root = cache[label]?.inspection;
+	if (!root?.directBindings?.some(use => use.address.startsWith('module.'))) { return root ?? null; }
+	const pending = new Map<string, string[]>();
+	let remaining = 512;
+	function expand(parent: HostModuleInspection, input: string, prefix: string): Binding[] | undefined {
+		const result: Binding[] = [];
+		for (const use of reviewUses(parent, input)) {
+			if (--remaining < 0) { return undefined; }
+			if (!use.address.startsWith('module.')) {
+				result.push({ ...use, address: prefix + use.address, mode: use.mode === 'downstream' ? 'expression' : use.mode });
+				continue;
+			}
+			const name = use.address.slice(7);
+			const ref = parent.childModules.find(c => c.name === name);
+			const path = [...parent.modulePath, name];
+			const key = path.join('.');
+			const entry = cache[key];
+			const child = entry?.inspection;
+			if (!ref?.isLocal || path.length > 8 || (use.mode && use.mode !== 'alias') || !validInput(use.path)) { return undefined; }
+			if (!child || entry.loading || entry.error || child.modulePath.join('.') !== key ||
+				child.status !== 'local' || child.sourceKind !== 'local' || child.source !== ref.source ||
+				!parent.moduleRevision || child.parentRevision !== parent.moduleRevision ||
+				child.callerRevision !== parent.callerRevision || !child.moduleRevision ||
+				child.graph?.sourceRevision !== child.moduleRevision || child.graph.status !== 'complete' ||
+				child.graph.workspaceId !== parent.graph?.workspaceId || child.graph.architectureId !== parent.graph?.architectureId) {
+				if (!entry?.loading) { pending.set(key, path); }
+				return undefined;
+			}
+			if (!child.variables.some(v => v.name === use.path && !v.sensitive) || !child.passedInputs.includes(use.path)) { return undefined; }
+			const leaves = expand(child, use.path, prefix + use.address + '.');
+			if (!leaves?.length) { return undefined; }
+			for (const leaf of leaves) {
+				const parts = [...use.inputPath ?? [], ...leaf.inputPath ?? []];
+				if (parts.length > 8) { return undefined; }
+				result.push({ ...leaf, input, mode: leaf.mode ?? use.mode, ...(parts.length ? { inputPath: parts } : {}) });
+			}
+		}
+		return result;
+	}
+	const forwarded = new Set(root.directBindings.filter(use => use.address.startsWith('module.')).map(use => use.input));
+	const directBindings = root.directBindings.filter(use => !forwarded.has(use.input));
+	for (const input of forwarded) {
+		const resolved = expand(root, input, '');
+		if (resolved) { directBindings.push(...resolved); }
+	}
+	return { ...root, directBindings, pendingCalls: [...pending.values()] };
 }
