@@ -133,7 +133,7 @@ import { buildChangeReviewSummary } from './changeReview.ts';
 import { autoSaveFeedback, beginAutoSave, canBeginAutoSave, createAutoSaveQueueState, enqueueAutoSave, isAutoSaveSuperseded, noteAutoSaveApplied, noteAutoSavePreviewReady, noteAutoSaveRevisionObserved, noteAutoSaveScopeChanged, noteAutoSaveSuperseded, noteAutoSaveFailed, noteAutoSaveReconnected, errorsFromEdit, findingKey, AUTO_SAVE_RETRIES, suspendAutoSavePreview, shouldBlockAutoSaveApply, type AutoSaveOutcome, type AutoSaveQueueState } from './autoSaveQueue.ts';
 import { evaluateArchitectureGuidance, evaluateResourceGuidance, type GuidanceAction } from './nextStepGuidance.ts';
 import type { IssueSeverityFilter } from './IssuesPanel.tsx';
-import { missingProjectFiles, newResourceFile, organiseBlocks, parseScaffoldInventory, splitAdvice, variableTerraformEdits, type ScaffoldInventory } from './projectFiles.ts';
+import { missingProjectFiles, newResourceFile, organiseBlocks, parseScaffoldInventory, shouldShowSplitAdvice, splitAdvice, variableTerraformEdits, type ScaffoldInventory } from './projectFiles.ts';
 import { CloudImportDialog, cloudListKey } from './CloudImportDialog.tsx';
 import type { CloudImportAnswer, CloudImportRequest, CloudInventory, CloudName } from '../../src/canvas/cloudInventory.ts';
 import { OrganiseFilesDialog } from './OrganiseFilesDialog.tsx';
@@ -653,6 +653,7 @@ export function Studio() {
 	const recoveringRef = useRef(false);
 	const backupSentRef = useRef('');
 	const [adviceDismissed, setAdviceDismissed] = useState<Record<string, number>>(() => {
+		if (hostBridge.isHosted) { return {}; }
 		try { return JSON.parse(localStorage.getItem('cloudforge.organiseAdvice') ?? '{}') as Record<string, number>; } catch { return {}; }
 	});
 	const [saveAllPreview, setSaveAllPreview] = useState<HostSaveAllPreview | null>(null);
@@ -993,6 +994,7 @@ export function Studio() {
 						setDeploymentOpen(false);
 						setHostCloudRegions({});
 						setLibraryProvider(incoming.viewState?.libraryProvider);
+						setAdviceDismissed(incoming.viewState?.organiseDismissed ? { ...incoming.viewState.organiseDismissed } : {});
 						setSearch('');
 						setModuleProvider(undefined);
 						setSourceMeta({});
@@ -1009,6 +1011,16 @@ export function Studio() {
 							setSaving(false);
 						}
 						if (liveEditBatch.current?.scopeKey === from) { liveEditBatch.current!.scopeKey = to; }
+						if (incoming.viewState?.organiseDismissed) {
+							const savedDismissed = incoming.viewState.organiseDismissed;
+							setAdviceDismissed(current => {
+								const merged: Record<string, number> = { ...savedDismissed, ...current };
+								for (const [file, seen] of Object.entries(savedDismissed)) {
+									merged[file] = Math.max(seen, current[file] ?? 0);
+								}
+								return merged;
+							});
+						}
 					}
 					hostArchitectureIdRef.current = incoming.graph.architectureId;
 					// Project from what the files said last time, not from the canvas: unsaved canvas edits
@@ -2040,6 +2052,7 @@ export function Studio() {
 					libraryOpen,
 					viewports: viewport.current,
 					graph: serialiseGraphPresentation(graphPresentation),
+					organiseDismissed: adviceDismissed,
 				}),
 			});
 		};
@@ -2053,7 +2066,7 @@ export function Studio() {
 		}
 		const timer = setTimeout(send, 350);
 		return () => clearTimeout(timer);
-	}, [hostBridge, hostSnapshot, architecture, mode, themeChoice, selectedId, workspaceOpen, inspectorOpen, libraryOpen, libraryProvider, graphPresentation]);
+	}, [hostBridge, hostSnapshot, architecture, mode, themeChoice, selectedId, workspaceOpen, inspectorOpen, libraryOpen, libraryProvider, graphPresentation, adviceDismissed]);
 
 	// Panning and zooming change nothing else, so they are saved on their own.
 	const canvasViewMoved = useCallback(() => {
@@ -2482,17 +2495,20 @@ export function Studio() {
 		|| liveProjection.status === 'stale'
 		? liveProjection.status
 		: undefined;
-	const adviceKey = hostSnapshot ? hostSnapshot.architectureId + ':' + (organiseAdvice?.fileName ?? '') : '';
-	// Dismissed advice returns once the file has grown by another ten blocks.
-	const showOrganiseAdvice = !!organiseAdvice && !organiseOpen && (adviceDismissed[adviceKey] === undefined || organiseAdvice.count >= adviceDismissed[adviceKey] + 10);
+	// Dismissed advice is stored per file on the architecture's workspaceState viewState (not webview
+	// localStorage or ephemeral architectureId, both of which reset on restart) and returns after 20 more blocks.
+	const showOrganiseAdvice = !organiseOpen && shouldShowSplitAdvice(organiseAdvice, adviceDismissed);
 	const dismissOrganiseAdvice = useCallback(() => {
 		if (!organiseAdvice) { return; }
+		flushViewStateNowRef.current = true;
 		setAdviceDismissed(current => {
-			const next = { ...current, [adviceKey]: organiseAdvice.count };
-			try { localStorage.setItem('cloudforge.organiseAdvice', JSON.stringify(next)); } catch { /* per-viewer convenience only */ }
+			const next = { ...current, [organiseAdvice.fileName]: organiseAdvice.count };
+			if (!hostBridge.isHosted) {
+				try { localStorage.setItem('cloudforge.organiseAdvice', JSON.stringify(next)); } catch { /* standalone preview only */ }
+			}
 			return next;
 		});
-	}, [organiseAdvice, adviceKey]);
+	}, [organiseAdvice, hostBridge.isHosted]);
 	const openOrganise = useCallback((fileName?: string) => {
 		setOrganiseImportFile(fileName);
 		setOrganisePreview(null);

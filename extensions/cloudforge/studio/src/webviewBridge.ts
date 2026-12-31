@@ -136,6 +136,8 @@ export interface HostViewState {
 	readonly addresses?: Readonly<Record<string, string>>;
 	/** Q21: how the saved arrangement came to be; only `'template'` may be auto-repaired on reopen. */
 	readonly layoutOrigin?: 'template' | 'user';
+	/** Per-file block count at which the user dismissed the Organise files advisory for this architecture. */
+	readonly organiseDismissed?: Readonly<Record<string, number>>;
 }
 
 export interface HostResourceAppearance {

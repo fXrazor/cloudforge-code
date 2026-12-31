@@ -232,9 +232,12 @@ export function missingProjectFiles(architecture: Architecture, inventory: Scaff
 // ---------------------------------------------------------------------------------------------
 // Organise files: when one file holds many blocks, propose splitting it by purpose.
 
-/** Blocks in one file before Studio suggests splitting it. The guides give no number; past ~15
- * resources a single file stops being quick to review, which is the point they all name. */
-export const SPLIT_ADVICE_THRESHOLD = 15;
+/** Blocks in one file before Studio suggests splitting it. HashiCorp, Google Cloud and AWS style
+ * guides keep resources in main.tf until mixed domains pass ~350–500 lines (~40 blocks). */
+export const SPLIT_ADVICE_THRESHOLD = 40;
+
+/** Additional blocks a dismissed file must gain before Studio suggests splitting it again. */
+export const SPLIT_READVICE_GROWTH = 20;
 
 /** One top-level block on disk that Organise files can move. */
 export interface OrganiseBlock {
@@ -295,14 +298,34 @@ export function proposeSplit(blocks: readonly OrganiseBlock[], fileName: string)
 	return plan;
 }
 
-/** The file to suggest organising: the largest one over the threshold whose split moves anything. */
+/**
+ * The file to suggest organising: the largest one over the threshold whose split moves at least two
+ * blocks into multiple purpose files (or into a purpose file the architecture already uses), so a
+ * single-purpose root module such as a dedicated networking stack is not told to empty main.tf.
+ */
 export function splitAdvice(blocks: readonly OrganiseBlock[]): { readonly fileName: string; readonly count: number; readonly moves: number } | undefined {
 	const counts = new Map<string, number>();
 	for (const block of blocks) { counts.set(block.file, (counts.get(block.file) ?? 0) + 1); }
 	const [fileName, count] = [...counts].sort((a, b) => b[1] - a[1])[0] ?? [];
 	if (!fileName || !count || count <= SPLIT_ADVICE_THRESHOLD) { return undefined; }
-	const moves = [...proposeSplit(blocks, fileName)].filter(([, target]) => target !== fileName).length;
-	return moves >= 2 ? { fileName, count, moves } : undefined;
+	const movedTargets = [...proposeSplit(blocks, fileName)].filter(([, target]) => target !== fileName).map(([, target]) => target);
+	if (movedTargets.length < 2) { return undefined; }
+	const distinctTargets = new Set(movedTargets.map(target => target.toLowerCase()));
+	const existingFiles = new Set([...counts.keys()].map(file => file.toLowerCase()));
+	const scopeInFile = blocks.filter(block => block.file === fileName && block.purpose === 'scope').length;
+	const stayingCore = count - movedTargets.length - scopeInFile;
+	const mixesDomainsOrJoinsExisting = distinctTargets.size >= 2 || stayingCore >= 2 || [...distinctTargets].some(target => existingFiles.has(target));
+	return mixesDomainsOrJoinsExisting ? { fileName, count, moves: movedTargets.length } : undefined;
+}
+
+/** Whether to show the Organise files card given the per-file block count at which it was dismissed. */
+export function shouldShowSplitAdvice(
+	advice: { readonly fileName: string; readonly count: number } | undefined,
+	dismissed: Readonly<Record<string, number>> | undefined
+): boolean {
+	if (!advice) { return false; }
+	const seen = dismissed?.[advice.fileName];
+	return seen === undefined || advice.count >= seen + SPLIT_READVICE_GROWTH;
 }
 
 /** Files a block can be moved to: the architecture's files, then the usual purpose files. */
