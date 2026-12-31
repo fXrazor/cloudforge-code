@@ -1,3 +1,4 @@
+import { LocalModuleFields } from './LocalModuleFields.tsx';
 import { Loading } from './Loading.tsx';
 import { IdentityInspector } from './IdentityInspector.tsx';
 import { ExistingCloudResourcePicker, type ExistingCloudProps } from './ExistingCloudResourcePicker.tsx';
@@ -76,6 +77,8 @@ const primaryParameters: Readonly<Record<string, readonly string[]>> = {
 };
 
 export interface ResourceModuleInspectionProps {
+	readonly revision?: string;
+	readonly caller?: import('./resourceValues.ts').FileResourceValues;
 	readonly loading: boolean;
 	readonly inspection: HostModuleInspection | null;
 	readonly error?: string;
@@ -570,12 +573,16 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 	return (
 		<div className="resource-fields">
 			<div className="resource-primary-name">
-				{fixedName ? <label>Name<input readOnly value={fixedName} title="This resource has no name in the cloud, so CloudForge shows its Terraform name. That name is fixed once the resource is saved." /></label>
+				{resource.kind === 'module' ? <label>Module address<input readOnly value={'module.' + (resource.terraformName ?? resource.name)}/></label>
+				: fixedName ? <label>Name<input readOnly value={fixedName} title="This resource has no name in the cloud, so CloudForge shows its Terraform name. That name is fixed once the resource is saved." /></label>
 				: hasNameArgument(resource) || cloudName(resource, architecture?.variables) === terraformIdentifier(resource) ? <SchemaField name="Name" value={hasNameArgument(resource) && resource.settings.name || resource.name} definition={{name:'name',type:'string',description:hasSource ? 'Most clouds rebuild a resource when its name changes.' : 'The name in your cloud account.'}} onChange={value => dispatch({ type:'update', id:resource.id, patch:namePatch(resource,value,architecture,!!hasSource) })} {...binding({kind:'name'})}/> : null}
 				<label className="display-name">Display name<input value={resource.label ?? ''} placeholder={cloudName(resource, architecture?.variables)} maxLength={200} aria-describedby={resource.id + '-display-help'} onChange={event => dispatch({ type: 'update', id: resource.id, patch: { label: event.target.value || undefined } })} />
 					<small id={resource.id + '-display-help'}>Shown on the canvas only. You can change it at any time, it never changes the resource.</small></label>
 			</div>
-			{ready && architecture ? <ModuleFields key={'module-' + resource.id} item={ready} resource={resource} architecture={architecture} dispatch={dispatch} liveSchemas={liveSchemas}/> : (() => {
+			{ready && architecture ? <ModuleFields key={'module-' + resource.id} item={ready} resource={resource} architecture={architecture} dispatch={dispatch} liveSchemas={liveSchemas}/> : resource.kind === 'module' ? <div className="form-section-body">
+				<label>Module source<input readOnly value={resource.settings.Source ?? ''}/></label>
+				{resource.settings.Version && <label>Version<input readOnly value={resource.settings.Version}/></label>}
+			</div> : (() => {
 				const ordered = settings.filter(([name]) => !poolFields.includes(name)).sort(([a], [b]) => policyOrder(typeName, a) - policyOrder(typeName, b));
 				const tierOf = (name: string): FormTier => primaryParameters[typeName]?.includes(fieldTargetPath(resource, { kind: 'setting', name }).join('.')) ? 'essential' : classifyFieldTier(fieldDefinition(resource, { kind: 'setting', name }, liveSchemas));
 				const defOf = (name: string) => fieldDefinition(resource, { kind: 'setting', name }, liveSchemas);
@@ -642,7 +649,7 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 			})()}
 			{resource.kind === 'module' && !ready && moduleInspection && (
 				<details className="form-section module-inspection-section" open>
-					<summary>Child module interface<span className="schema-type">{moduleInspection.inspection ? moduleInspection.inspection.status : 'Rust Stage 7'}</span></summary>
+					<summary>Child module interface<span className="schema-type">{moduleInspection.inspection ? moduleInspection.inspection.status : 'Not inspected'}</span></summary>
 					<div className="form-section-body">
 						<div className="module-inspect-actions">
 							<button type="button" className="quiet-button" aria-busy={moduleInspection.loading || undefined} disabled={moduleInspection.loading} onClick={moduleInspection.onInspect}>
@@ -653,21 +660,9 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 						{moduleInspection.inspection && (
 							<div className="module-inspect-details">
 								<p className="field-help"><code>{moduleInspection.inspection.sourceKind}</code> · <code>{moduleInspection.inspection.source}</code></p>
-								{moduleInspection.inspection.variables.length > 0 && (
-									<div className="module-inspect-group">
-										<strong>Inputs ({moduleInspection.inspection.variables.length})</strong>
-										<ul>
-											{moduleInspection.inspection.variables.map(item => (
-												<li key={item.name}>
-													<code>{item.name}</code>
-													{item.typeExpr && <small>{item.typeExpr}</small>}
-													{item.required && <em>required</em>}
-													{item.sensitive && <em>sensitive</em>}
-												</li>
-											))}
-										</ul>
-									</div>
-								)}
+								{architecture && !moduleInspection.loading && !moduleInspection.error && <LocalModuleFields
+									resource={resource} architecture={architecture} dispatch={dispatch} inspection={moduleInspection.inspection}
+									caller={moduleInspection.caller} revision={moduleInspection.revision} onManageVariables={onManageVariables} liveSchemas={liveSchemas}/>}
 								{moduleInspection.inspection.outputs.length > 0 && (
 									<div className="module-inspect-group">
 										<strong>Outputs ({moduleInspection.inspection.outputs.length})</strong>
@@ -696,12 +691,15 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 					</div>
 				</details>
 			)}
+			{resource.kind !== 'module' && <>
 			<NestedBlocks region={currentRegion} listRegion={listRegion} existingCloud={existingCloud} onAddChildResource={onAddChildResource} onConvertInlineSubnets={onConvertInlineSubnets} onConvertInlineNsgRules={onConvertInlineNsgRules} onConvertInlineRoutes={onConvertInlineRoutes} onConvertInlineAwsSgRules={onConvertInlineAwsSgRules} azureVmImageOfferings={azureVmImageOfferings} gcpSqlOfferings={gcpSqlOfferings} blocks={resource.blocks} definitions={additionalBlocks(resource, liveSchemas)} scope="resource" resource={resource} architecture={architecture} dispatch={dispatch} onManageVariables={onManageVariables} onRevealResource={onRevealResource} liveSchemas={liveSchemas} onConfigureTerraform={onConfigureTerraform}
 				onChange={blocks => dispatch({ type: 'update', id: resource.id, patch: { blocks } })} />
 			{architecture && <IdentityInspector key={'identity-' + resource.id} resource={resource} architecture={architecture} dispatch={dispatch} schemas={liveSchemas}/>}
 			{architecture && <AccessGrants key={'access-' + resource.id} resource={resource} architecture={architecture} dispatch={dispatch}/>}
-			{architecture && resource.kind !== 'module' && <ResourceLinks key={'links-' + resource.id} resource={resource} architecture={architecture} onReveal={onRevealResource} onCreateAssociation={onCreateAssociation} />}
+			{architecture && <ResourceLinks key={'links-' + resource.id} resource={resource} architecture={architecture} onReveal={onRevealResource} onCreateAssociation={onCreateAssociation} />}
+			</>}
 			{architecture && <ResourceOutputs key={'outputs-' + resource.id} resource={resource} architecture={architecture} dispatch={dispatch} liveSchemas={liveSchemas} moduleOutputs={ready ? moduleOutputs(resource) : moduleInspection?.inspection?.outputs} />}
+			{resource.kind !== 'module' && <>
 			<MetaArguments key={resource.id} resource={resource} architecture={architecture} dispatch={dispatch} providerConfigs={providerConfigs} onConfigureTerraform={onConfigureTerraform} fieldNames={[...new Set([...properties.map(field => field.name), ...resource.blocks.map(block => block.type)])].filter(name => !['name', 'id'].includes(name))} />
 			{(resource.catalogue || liveSchema) && <details className="form-section advanced-properties"><summary>Advanced properties<span className="schema-type">{liveSchema ? liveSchema.providerSource + ' ' + liveSchema.providerVersion : 'Optional additions'}</span></summary><div className="form-section-body"><label className="add-provider-property">Add property<select aria-label="Add provider property" value="" onChange={event=>{const field=properties.find(field=>field.name===event.target.value);if(field) {dispatch({type:'update',id:resource.id,patch:{settings:{...resource.settings,[field.name]:field.default===undefined?'':typeof field.default==='string'?field.default:JSON.stringify(field.default)}}});}}}><option value="">Choose an optional property…</option>{properties.filter(field=>!field.required&&!isHandledAtTop(field.name)&&!paths.has(field.name)).map(field=><option key={field.name} value={field.name} title={field.description}>{fieldLabel(field.name)} ({field.name})</option>)}</select></label></div></details>}
    {!ready && <p className="form-coverage">{liveSchema ? (liveSchema.selection?.lockedVersionVerified ? "Architecture lock matched · " : "Imported schema · ") + liveSchema.providerSource + " " + liveSchema.providerVersion : formEvidence?.schemaCapture ? "Captured provider schema · " + formEvidence.schemaCapture.provider + " " + formEvidence.schemaCapture.version : "Schema details unavailable for this resource."}</p>}
@@ -720,6 +718,7 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 					{formEvidence?.exampleHcl && <details className="provider-example"><summary>Provider documentation example</summary><p className="field-help">From the provider documentation. Not adapted to your resource.</p><pre>{formEvidence.exampleHcl}</pre></details>}
 				</div>
 			</details>}
+			</>}
 			<details className="form-section">
 				<summary>Terraform &amp; source<span className="schema-type">{resourceDefinition(resource).type}</span></summary>
 				<div className="form-section-body">

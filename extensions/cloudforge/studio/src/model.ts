@@ -45,6 +45,11 @@ export interface CatalogueEntry {
 }
 
 export interface Resource {
+	/** Only explicit overrides on the parent call. Child resources stay read-only. */
+	localModuleEdits?: {
+		source: string;
+		values: Record<string, string | boolean | null>;
+	};
 	parentId?: string;
 	/** Visual containment override. Undefined follows inheritance; null explicitly means canvas. */
 	visualParentId?: string | null;
@@ -308,7 +313,7 @@ export type Edit =
 	| { type: 'deleteConnection'; id: string }
 	| { type: 'connectEndpoints'; id: string; source: DesignEndpoint; target: DesignEndpoint; style?: Pick<DesignConnection, 'routing' | 'endArrow' | 'stroke' | 'width' | 'points' | 'waypoint'> }
 	| { type: 'reconnectConnection'; id: string; side: 'source' | 'target'; endpoint: DesignEndpoint }
-	| { type: 'update'; id: string; typingGroup?: number; patch: Partial<Pick<Resource, 'name' | 'terraformName' | 'label' | 'iconKind' | 'iconOverride' | 'region' | 'settings' | 'blocks' | 'meta' | 'terraformExtras' | 'fieldBindings' | 'resourceRefs'>> }
+	| { type: 'update'; id: string; typingGroup?: number; patch: Partial<Pick<Resource, 'name' | 'terraformName' | 'label' | 'iconKind' | 'iconOverride' | 'region' | 'settings' | 'blocks' | 'meta' | 'terraformExtras' | 'fieldBindings' | 'resourceRefs' | 'localModuleEdits'>> }
 	| { type: 'move'; id: string; mode: DesignMode; position: Position }
 	| { type: 'applyResourceCode'; resources: Resource[] }
 	| { type: 'add'; resource: Resource }

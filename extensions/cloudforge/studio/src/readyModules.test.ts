@@ -1,3 +1,4 @@
+import { inputPatch } from './localInputs.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { sampleArchitecture } from './fixture.ts';
@@ -86,4 +87,28 @@ test('module browsing keeps search relevance, filters providers and sorts withou
 	assert.deepEqual(orderModules(hits, 'match', ''), [...readyModules].reverse());
 	assert.deepEqual(orderModules(hits, 'match', 'aws'), hits.filter(m => m.provider === 'aws'));
 	assert.deepEqual(orderModules([aws], 'required', 'azure'), []);
+});
+
+test('editing an exposed local NIC input changes the parent module only and supports Undo', () => {
+	const nic = { ...resource, settings: { Source: './modules/nic', Version: '', 'Source type': 'Local' } };
+	const before = createHistory({ ...base, resources: [nic], connections: [] });
+	const text = terraformCode(before.present);
+	const vm = base.resources.find(r => r.name === 'vm-application')!;
+	const linked = { ...nic, ...inputPatch(nic, 'subnet', { resourceId: vm.id, attribute: 'id' }) };
+	assert.ok(terraformCode({ ...base, resources: [...base.resources, linked] }, nic.id).includes(resourceIdentity(vm) + '.id'));
+	const variable = { id: 'v', name: 'network_id', type: 'string' as const, sensitive: false, description: '' };
+	const bound = { ...nic, ...inputPatch(nic, 'subnet', { variableId: variable.id }) };
+	assert.match(terraformCode({ ...before.present, variables: [variable], resources: [bound] }, nic.id), /var\.network_id/);
+	const changed = historyReducer(before, { type: 'update', id: nic.id, patch: inputPatch(nic, 'subnet', 'private') });
+	const code = terraformCode(changed.present);
+	assert.match(code, /subnet\s*=\s*"private"/);
+	assert.doesNotMatch(code, /subnet_id|azurerm_network_interface/);
+	assert.equal(terraformCode(historyReducer(changed, { type: 'undo' }).present), text);
+	const saved = buildDraftSavePayload(changed.present, 'main.tf', undefined, undefined, before.present);
+	assert.match(saved.contents, /subnet\s*=\s*"private"/);
+	assert.equal(saved.fileName, 'main.tf');
+	for (const value of [true, false, '']) {
+		const next = historyReducer(before, { type: 'update', id: nic.id, patch: inputPatch(nic, 'enabled', value) });
+		assert.ok(terraformCode(next.present).split('\n').some(line => line.trim().startsWith('enabled') && line.trim().endsWith(JSON.stringify(value))));
+	}
 });
