@@ -127,17 +127,19 @@ meter::-webkit-meter-optimum-value { background: var(--violet); border-radius: 3
 .option > span:not(.said) { flex: 1; min-width: 0; }
 .option small { display: block; color: var(--vscode-descriptionForeground); margin-top: 2px; }
 .option.out > span:not(.said) { text-decoration: line-through; opacity: .6; }
-.said { font-size: 11px; color: var(--vscode-descriptionForeground); white-space: nowrap; }
+.said { font-size: 11px; color: var(--vscode-descriptionForeground); white-space: normal; overflow-wrap: anywhere; }
 .option.right, .option.missed, #study tr.right, #study li.right { border-color: var(--vscode-testing-iconPassed, #3fb950); background: color-mix(in srgb, var(--vscode-testing-iconPassed, #3fb950) 10%, transparent); }
 .option.wrong, #study tr.wrong, #study li.wrong { border-color: var(--vscode-errorForeground); background: color-mix(in srgb, var(--vscode-errorForeground) 9%, transparent); }
 .option.right .said, .option.missed .said { color: var(--vscode-testing-iconPassed, #3fb950); font-weight: 600; }
 .pick { text-align: center !important; }
-.match, .order ul, .order ol { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.match li, .order li { display: flex; align-items: center; gap: 10px; border: 1px solid var(--vscode-panel-border, var(--vscode-widget-border)); border-radius: 6px; padding: 6px 10px; }
-.match label { flex: 1; }
-.match select { max-width: 50%; }
+.match, .order ul, .order ol { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.match li, .order li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; border: 1px solid var(--vscode-panel-border, var(--vscode-widget-border)); border-radius: 6px; padding: 8px 12px; min-width: 0; overflow: hidden; }
+.match label { flex: 1 1 150px; min-width: 0; overflow-wrap: anywhere; }
+.match select { flex: 1 1 200px; max-width: 100%; min-width: 0; }
+.match .said { flex: 1 0 100%; margin-top: 2px; font-size: 12px; }
+.match li.wrong .said { color: var(--vscode-errorForeground); }
 .order { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 0 14px; }
-.order li > span:first-child { flex: 1; }
+.order li > span:first-child { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
 .order ol { counter-reset: step; }
 .order ol li[data-drag]::before { counter-increment: step; content: counter(step) '.'; font-weight: 600; }
 .moves { display: flex; gap: 3px; }
