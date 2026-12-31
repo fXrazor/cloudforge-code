@@ -583,7 +583,8 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 			</div>
 			{resource.kind === 'module' && moduleInspection?.plan && <details className="form-section">
 				<summary>Instances seen in the last plan</summary>
-				<p className="field-help">Read-only. {moduleInspection.plan.partial ? 'Only part of the plan is shown.' : 'Unchanged instances may be missing.'} Edit the shared inputs in the caller.</p>
+				<p className="field-help">This preview shows what Terraform found. {moduleInspection.plan.partial ? 'Only part of the plan is shown.' : 'Unchanged instances may be missing.'} Change the module inputs here or edit the call in Terraform, then preview again.</p>
+				{hasSource && onOpenSource && <button type="button" className="quiet-button" onClick={onOpenSource}>Edit module call in Terraform</button>}
 				<ul>{moduleInspection.plan.paths.map(path => <li key={path}><code>{path}</code></li>)}</ul>
 			</details>}
 			{ready && architecture ? <ModuleFields key={'module-' + resource.id} item={ready} resource={resource} architecture={architecture} dispatch={dispatch} liveSchemas={liveSchemas}/> : resource.kind === 'module' ? <div className="form-section-body">

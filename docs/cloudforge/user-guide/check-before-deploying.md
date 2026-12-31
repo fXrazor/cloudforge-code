@@ -7,6 +7,23 @@ CloudForge checks every plan before you can approve it:
 
 The result is in **Deploy**, under the planned changes.
 
+## Change a result before you deploy
+
+A plan is a preview. Running it does not deploy anything or lock your design. To change a result, edit the setting that produced it.
+
+1. In **Deploy**, run **Preview changes**. Find the row you want to change.
+2. Choose **Edit resource** to open its form or **Edit module inputs** to open the module call. For example, `module.fleet["east.1"]` is one copy of `fleet`. Changing a shared input may affect other copies too. Review the affected resources before confirming.
+3. Use the [expression editor](expression-editor.md) for supported fields. Choose **Edit Terraform** to open the original declaration in the Workbench when source is available. For an imported module this opens your call, keeping the imported source protected.
+4. Save the edits and run **Preview changes** again. Compare the new result with what you intended before approving any deployment.
+
+If a row has no matching declaration, such as a deletion, use **Review edit history** to find the change. If the files changed after the preview, run a fresh preview to reconnect rows to their declarations.
+
+## Undo a design edit
+
+Use **Undo** in the editor where you made the change. For several Studio edits, choose **Review edit history** in the preview and select an earlier step. Making a new edit from that point discards later redo steps. For saved versions from earlier sessions, see [Restore Center](restore-center.md).
+
+Undo restores your design. If you already deployed the change, review the new plan carefully. Restoring an earlier configuration can replace or delete infrastructure and cannot recover lost data.
+
 ## Wrong values are found while you work
 
 Terraform accepts a machine size that does not exist, and the deployment then fails. CloudForge knows which values, sizes, limits and address ranges Azure, AWS and Google Cloud accept. The form offers them as a list, and a wrong value in a file is shown under **Problems** with its line. Nothing needs to be installed.
