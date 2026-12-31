@@ -81,6 +81,52 @@ test('outputs follow a renamed resource and leave with a deleted one', () => {
 	assert.equal(followResourceChanges(history.present, history.present), history.present);
 });
 
+test('a Terraform rename follows into the fields that name that resource, and a longer name stays', () => {
+	const architecture = sampleArchitecture();
+	const vnet = network(architecture);
+	const address = resourceIdentity(vnet);
+	const prepared: Architecture = {
+		...architecture,
+		resources: architecture.resources.map(resource => resource.id === 'subnet' ? {
+			...resource,
+			settings: { ...resource.settings, virtual_network_name: address + '.name', note: 'keep-me' },
+			blocks: [{ id: 'b', type: 'delegation', values: { service: address + '.id' }, blocks: [] }],
+			meta: { count: address + '.id != null ? 1 : 0', provider: 'azurerm.west' },
+			terraformExtras: { attrs: { virtual_network_name: { $expr: 'trimspace(' + address + '.name)' }, other: { $expr: address + 'x.id' } }, blocks: [{ type: 'x', labels: [], body: { attrs: { id: { $expr: address + '.id' } }, blocks: [] } }] },
+		} : resource),
+	};
+	const history = historyReducer(createHistory(prepared), { type: 'update', id: vnet.id, patch: { terraformName: 'hub' } });
+	const next = history.present.resources.find(resource => resource.id === 'subnet')!;
+	const hub = address.split('.')[0] + '.hub';
+	assert.equal(next.settings.virtual_network_name, hub + '.name');
+	assert.equal(next.settings.note, 'keep-me');
+	assert.equal(next.blocks[0].values.service, hub + '.id');
+	assert.equal(next.meta?.count, hub + '.id != null ? 1 : 0');
+	assert.equal(next.meta?.provider, 'azurerm.west');
+	assert.deepEqual(next.terraformExtras!.attrs.virtual_network_name, { $expr: 'trimspace(' + hub + '.name)' });
+	assert.deepEqual(next.terraformExtras!.attrs.other, { $expr: address + 'x.id' });
+	assert.deepEqual(next.terraformExtras!.blocks[0].body.attrs.id, { $expr: hub + '.id' });
+});
+
+test('two Terraform renames in one edit do not chain into each other', () => {
+	const before = sampleArchitecture();
+	const named: Architecture = {
+		...before,
+		resources: before.resources.map(resource => {
+			if (resource.id === 'network') { return { ...resource, terraformName: 'main' }; }
+			if (resource.id === 'subnet') { return { ...resource, terraformName: 'core', settings: { ...resource.settings, virtual_network_name: 'azurerm_virtual_network.main.name', other: 'azurerm_subnet.core.id' } }; }
+			return resource;
+		}),
+	};
+	const after = followResourceChanges(named, {
+		...named,
+		resources: named.resources.map(resource => resource.id === 'network' ? { ...resource, terraformName: 'core' } : resource.id === 'subnet' ? { ...resource, terraformName: 'platform' } : resource),
+	});
+	const next = after.resources.find(resource => resource.id === 'subnet')!;
+	assert.equal(next.settings.virtual_network_name, 'azurerm_virtual_network.core.name');
+	assert.equal(next.settings.other, 'azurerm_subnet.platform.id');
+});
+
 test('output checks: duplicates, sensitive attributes, repeated resources and missing addresses', () => {
 	const architecture = sampleArchitecture();
 	const vnet = network(architecture);
