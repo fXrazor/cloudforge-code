@@ -15,6 +15,7 @@ export function validInput(name: string) {
 
 export function inputAccess(resource: Resource, inspection: HostModuleInspection, revision: string | undefined, caller: FileResourceValues | undefined, field: HostModuleVariable) {
 	const label = resource.terraformName ?? resource.name;
+	if (!inspection.directBindings) { return 'This inspection has no field mappings. Inputs are read-only.'; }
 	if (resource.kind !== 'module' || inspection.status !== 'local' || inspection.sourceKind !== 'local' ||
 		!inspection.moduleRevision || inspection.graph?.sourceRevision !== inspection.moduleRevision ||
 		inspection.graph.status !== 'complete' || !revision || inspection.callerRevision !== revision ||
@@ -26,8 +27,9 @@ export function inputAccess(resource: Resource, inspection: HostModuleInspection
 
 	if (!inspection.variables.includes(field) || !validInput(field.name) || field.sensitive) { return 'Protected input. Edit in Terraform.'; }
 	if (field.typeExpr !== 'string' && field.typeExpr !== 'bool') { return 'Edit this type in Terraform.'; }
-	const uses = inspection.directBindings?.filter(item => item.input === field.name);
-	if (!uses?.length) { return 'No verified direct field mapping.'; }
+	const uses = inspection.directBindings.filter(item => item.input === field.name);
+	if (!uses.length) { return 'No verified direct field mapping.'; }
+	if (uses.some(use => use.path.split('.').some(part => isSensitiveProperty(part)))) { return 'Protected child field.'; }
 	if (new Set(uses.map(item => item.address)).size > 1) { return 'Shared input. Review affected resources in Terraform.'; }
 	const existing = caller.attributes[field.name];
 	if (existing || inspection.passedInputs.includes(field.name)) {

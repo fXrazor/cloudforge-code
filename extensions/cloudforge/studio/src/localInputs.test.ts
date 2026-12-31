@@ -32,7 +32,7 @@ test('direct use of an exposed input edits only the caller, even when names diff
 
 test('older services, unavailable sources and stale or unrelated calls are read-only', () => {
 	for (const patch of [{ directBindings: undefined }, { variables: [] }, { source: '../other' }, { modulePath: ['other'] },
-		{ graph: null }, { callerRevision: 'old' }, { moduleRevision: 'old' }, { directBindings: [] },
+		{ graph: null }, { callerRevision: 'old' }, { moduleRevision: 'old' }, { directBindings: [] }, { directBindings: [{ ...binding, path: 'admin_password' }] },
 		{ directBindings: [binding, { ...binding, address: 'azurerm_network_interface.second' }] }]) {
 		assert.ok(access(patch));
 	}

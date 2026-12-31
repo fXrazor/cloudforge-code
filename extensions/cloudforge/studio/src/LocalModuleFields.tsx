@@ -32,9 +32,9 @@ export function LocalModuleFields({ resource, architecture, dispatch, inspection
 				native = attrs?.find(attr => attr.name === part);
 				attrs = native?.children;
 			}
-			if (native?.sensitive || native?.readOnly) { return <p key={name}>{name} · Protected child field</p>; }
+			if (native?.sensitive || native?.readOnly || (native && native.type !== field.typeExpr)) { return <p key={name}>{name} · Protected child field</p>; }
 			const definition: AttrDef = {
-				...(native?.type === field.typeExpr ? native : {}),
+				...native,
 				name, type: field.typeExpr === 'bool' ? 'bool' : 'string',
 				required: field.required, description: field.description ?? native?.description ?? '',
 			};
