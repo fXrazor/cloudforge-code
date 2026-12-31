@@ -1958,11 +1958,14 @@ export function parseModuleInspection(value: unknown, architectureName: string):
 				!addresses.has(binding.address) || !variables.some(v => v.name === binding.input && !v.sensitive)) { return undefined; }
 			const parts = binding.inputPath;
 			const mode = binding.mode;
-			if (mode !== undefined && (!extended || (mode !== 'alias' && mode !== 'lookup' && mode !== 'expression'))) { return undefined; }
+			if (mode !== undefined && (!extended || (mode !== 'alias' && mode !== 'lookup' && mode !== 'expression' && mode !== 'counted'))) { return undefined; }
+			const count = binding.count;
+			if (mode === 'counted' ? !binding.address.startsWith('module.') || typeof count !== 'number' ||
+				!Number.isInteger(count) || count < 1 || count > 32 : count !== undefined) { return undefined; }
 			if ((mode === 'lookup' || mode === 'expression') && parts !== undefined) { return undefined; }
 			if (parts !== undefined && (!Array.isArray(parts) || !parts.length || parts.length > 8 ||
 				!parts.every(part => typeof part === 'number' ? extended && Number.isInteger(part) && part >= 0 && part <= 65535 : isNonEmptyString(part, 128) && /^[\w-]+$/.test(part)))) { return undefined; }
-			directBindings.push({ input: binding.input, ...(mode ? { mode } : {}), ...(parts ? { inputPath: [...parts] } : {}), address: binding.address, path: binding.path });
+			directBindings.push({ input: binding.input, ...(typeof count === 'number' ? { count } : {}), ...(mode ? { mode } : {}), ...(parts ? { inputPath: [...parts] } : {}), address: binding.address, path: binding.path });
 		}
 	}
 

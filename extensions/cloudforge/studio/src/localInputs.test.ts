@@ -173,3 +173,22 @@ test('a forwarded list member keeps the index and combines the child attribute p
 	assert.deepEqual(resolved?.directBindings, [{ ...binding, input: 'network', address: 'module.vm.' + binding.address,
 		inputPath: ['nics', 1, 'id'], mode: 'alias' }]);
 });
+
+test('literal counts expand by call path, require shared approval and never truncate a large review', () => {
+	const entry = (path: string[], count?: number) => ({ loading: false, inspection: {
+		...inspection, modulePath: ['network', ...path], parentRevision: 'child', passedInputs: path.length ? ['subnet'] : [],
+		...(count ? { childModules: [{ name: 'vm', source, isLocal: true }],
+			directBindings: [{ input: 'subnet', address: 'module.vm', path: 'subnet', mode: 'counted' as const, count }] } : {}),
+	} });
+	const instances = (count: number) => resolveCalls({
+		network: entry([], count), 'network.vm': entry(['vm'], count), 'network.vm.vm': entry(['vm', 'vm']),
+	}, 'network')!;
+	const root = instances(2);
+	assert.equal(access(root), undefined);
+	const uses = reviewUses(root, field.name);
+	assert.deepEqual(affectedResources(uses), [0, 1].flatMap(i => [0, 1].map(j =>
+		'module.vm[' + i + '].module.vm[' + j + '].' + binding.address)));
+	assert.equal(inputDecision(field, uses, 'new').commit, false);
+	assert.equal(inputDecision(field, uses, 'new', true).commit, true);
+	assert.ok(access(instances(32)));
+});

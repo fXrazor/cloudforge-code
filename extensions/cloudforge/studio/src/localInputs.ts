@@ -136,12 +136,12 @@ export function resolveCalls(cache: InspectionCache, label: string) {
 	if (!root?.directBindings?.some(use => use.address.startsWith('module.'))) { return root ?? null; }
 	const pending = new Map<string, string[]>();
 	let remaining = 512;
-	function expand(parent: HostModuleInspection, input: string, prefix: string): Binding[] | undefined {
+	function expand(parent: HostModuleInspection, input: string): Binding[] | undefined {
 		const result: Binding[] = [];
 		for (const use of reviewUses(parent, input)) {
 			if (--remaining < 0) { return undefined; }
 			if (!use.address.startsWith('module.')) {
-				result.push({ ...use, address: prefix + use.address, mode: use.mode === 'downstream' ? 'expression' : use.mode });
+				result.push({ ...use, mode: use.mode === 'downstream' ? 'expression' : use.mode });
 				continue;
 			}
 			const name = use.address.slice(7);
@@ -150,7 +150,7 @@ export function resolveCalls(cache: InspectionCache, label: string) {
 			const key = path.join('.');
 			const entry = cache[key];
 			const child = entry?.inspection;
-			if (!ref?.isLocal || path.length > 8 || (use.mode && use.mode !== 'alias') || !validInput(use.path)) { return undefined; }
+			if (!ref?.isLocal || path.length > 8 || (use.mode && use.mode !== 'alias' && use.mode !== 'counted') || !validInput(use.path)) { return undefined; }
 			if (!child || entry.loading || entry.error || child.modulePath.join('.') !== key ||
 				child.status !== 'local' || child.sourceKind !== 'local' || child.source !== ref.source ||
 				!parent.moduleRevision || child.parentRevision !== parent.moduleRevision ||
@@ -161,12 +161,21 @@ export function resolveCalls(cache: InspectionCache, label: string) {
 				return undefined;
 			}
 			if (!child.variables.some(v => v.name === use.path && !v.sensitive) || !child.passedInputs.includes(use.path)) { return undefined; }
-			const leaves = expand(child, use.path, prefix + use.address + '.');
+			const count = use.mode === 'counted' ? use.count : 1;
+			if (!count || !Number.isInteger(count) || count < 1 || count > 32) { return undefined; }
+			const leaves = expand(child, use.path);
 			if (!leaves?.length) { return undefined; }
 			for (const leaf of leaves) {
 				const parts = [...use.inputPath ?? [], ...leaf.inputPath ?? []];
 				if (parts.length > 8) { return undefined; }
-				result.push({ ...leaf, input, mode: leaf.mode ?? use.mode, ...(parts.length ? { inputPath: parts } : {}) });
+				remaining -= count - 1;
+				if (remaining < 0) { return undefined; }
+				for (let index = 0; index < count; index++) {
+					const instance = use.mode === 'counted' ? '[' + index + ']' : '';
+					const address = use.address + instance + '.' + leaf.address;
+					const mode = leaf.mode ?? (use.mode === 'alias' ? 'alias' : undefined);
+					result.push({ ...leaf, address, input, mode, ...(parts.length ? { inputPath: parts } : {}) });
+				}
 			}
 		}
 		return result;
@@ -174,7 +183,7 @@ export function resolveCalls(cache: InspectionCache, label: string) {
 	const forwarded = new Set(root.directBindings.filter(use => use.address.startsWith('module.')).map(use => use.input));
 	const directBindings = root.directBindings.filter(use => !forwarded.has(use.input));
 	for (const input of forwarded) {
-		const resolved = expand(root, input, '');
+		const resolved = expand(root, input);
 		if (resolved) { directBindings.push(...resolved); }
 	}
 	return { ...root, directBindings, pendingCalls: [...pending.values()] };
