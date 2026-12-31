@@ -1,5 +1,14 @@
 # CloudForge Code OSS handoff
 
+## Phase 3 · Calculated child instances, network maps and renames
+
+Codex owns integration on codex/live-modules-m1. CloudForge-Code E:/CF-live-L1-f102cbc #207 from 82f4e0efe3c to 98cbe95186a. CloudForge-Backend E:/CF-M1-service #92 from d2f6a7a to 1298613. Preserve the existing stack. Both PRs remain drafts. No desktop, deployment, installer, merge or public discovery.
+
+- [x] service/src/modules/input_uses.rs, protocol v1 and desktop protocol, serviceAdapters, webviewBridge and localInputs recognise length(var.collection), toset(var.strings), tomap(var.map) and var.enabled ? 1 : 0. Explicit non-sensitive caller values only. Review deduplicates sets and keeps list length. Zero, unknown, compound, unverified or over-budget expansion remains protected.
+- [x] Azure VM 0.23.0 only. ModuleFields, readyModules, networkExpression, VariablePanel and model use the existing variable picker for var.network and tomap(var.network). Preview available NIC/IP settings, then approve a different project map without modifying the original variable. Static tomap objects and the final explicit object in merge(var.base or local.base, overrides) support individual subnet edits. Exact direct variable and subnet ID references follow Studio renames in one Undo step. Keep file-owned declarations in Code. Unresolved variable uses still prevent a partial rename.
+- [x] Single worker Node checks passed. 84 focused tests across prior nine suites plus variableUses, variableValidation and variableProvenance. 48 live tests across editorMirror, liveProjection, autoSaveQueue, canvasUndoKey, sourceConflicts and m7IntegratedReconciliation. Isolated React preview, protected map exclusion, Cancel and one approved patch passed. 11 Rust harness tests at E:/CFStage/phase3-input-uses (offline one job), protocol fixtures, syntax transforms and diff checks passed.
+- [ ] Next on a build host run complete type and paired service checks, then validate a real multi-file save, reopen, Undo and concurrent edits across both forms. Check rename conflicts and compare a Terraform plan. No claim of runtime verification. Arbitrary comprehensions, generated keys, repeated roots and references inside unsupported expressions still require Terraform. Map previews use available project values or defaults, not deployed state. No automatic rewriting of unknown expressions or child source.
+
 ## Phase 3 · Caller-driven child instances and mixed Azure networks
 
 Codex integration on codex/live-modules-m1. CloudForge-Code E:/CF-live-L1-f102cbc #207 from be74e0bbe64 to 607249a1400. CloudForge-Backend E:/CF-M1-service #92 from 8fd4dfa to 5a5c60e. Keep both drafts and existing stack. No merge, launch, installer, discovery or deployment.
