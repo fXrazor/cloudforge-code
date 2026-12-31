@@ -1,5 +1,15 @@
 # CloudForge Code OSS handoff
 
+## Phase 3 · Guided expressions, conditions and plan instances
+
+Codex owns integration on codex/live-modules-m1. CloudForge-Code E:/CF-live-L1-f102cbc draft #207 from dad6b4c0078 to 29ddfe7ef34. CloudForge-Backend E:/CF-M1-service draft #92 from 7c93b42 to 5c6826a. Keep stack intact. No merge, desktop launch, installer, public discovery or infrastructure actions.
+
+- [x] ConfiguredValue, FieldEditorDialog and expressionBlocks add six optional starter blocks to supported existing Terraform text expressions in both form sizes. Prefix, suffix, lower, upper, trimspace and a boolean choice preview before Update value. Excludes sensitive and ephemeral variables. Inline help and docs/cloudforge/user-guide/expression-editor.md plus index. Existing field update and history paths retained.
+- [x] Backend service/src/modules/input_uses.rs and protocol v1 describe grouped boolean field conditions and single-field transforms. Desktop protocol, serviceAdapters and localInputs check operand counts, types, duplicate keys and printable ASCII limits. No arbitrary function evaluation.
+- [x] App, ResourceFields and modulePlan show up to 32 distinct managed module paths reported in the last matching plan. Read-only. Ignore deleted instances, stale or incomplete live edits and mismatched request context. A partial plan may omit paths. Plan evidence never authorises writes or moves nodes.
+- [x] Sequential lightweight checks passed. 96 focused tests across previous 12 suites plus expressionBlocks, structuredExpression and userGuide including save projection and Undo, 48 live-edit checks, 14 single-job offline Rust harness tests at E:/CFStage/phase3-input-uses, syntax transforms, protocol fixtures and diff checks. Isolated React rendering and simulated starter preview/apply passed.
+- [ ] On a build host verify full type and paired service builds, then real plan scope and invalidation, both layouts, keyboard flow, multi-file save, reopen and Undo. Plan checks here used synthetic reports. Unsupported functions, dynamic predicates and unverifiable identities stay protected. Starter blocks are limited to supported editable text expressions. No general evaluator or blank field conversion.
+
 ## Phase 3 · Filtered instances and generated keys
 
 Codex integration on codex/live-modules-m1. CloudForge-Code E:/CF-live-L1-f102cbc #207 from 3c971611010 to f69e19852ec. CloudForge-Backend E:/CF-M1-service #92 from dc849ab to a406659. Both remain drafts. Preserve the desktop stack. No desktop, installer, merge, deployment or public discovery.
