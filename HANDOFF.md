@@ -1,5 +1,19 @@
 # CloudForge Code OSS handoff
 
+## Windows x64 installer built from merged 31 December 2026 baseline (`9a18182`)
+
+Antigravity, built from clean staging worktrees under `E:\CFStage` after merging `cloudforge-code` PR #206, PR #214, and PR #215, `cloudforge-backend` PR #93 and PR #94, `cloudforge-agent` PR #48, and `cloudforge-orca` PR #15 and PR #16.
+
+- **Installer placed at:** `E:\CFStage\CloudForgeSetup-x64.exe` (550,455,079 bytes / 525.0 MB, unsigned user installer; previous installer backed up to `E:\CFStage\CloudForgeSetup-x64-previous-1231-1821.exe`)
+- **Installer SHA-256:** `58771e6cd07c9e38a238546238ec425c10cec17932fd5bea2a80cec4fe123603`
+- **Desktop (`cloudforge-code` `main`):** `9a1818265a0e57c30d5a265fdb8f8cf1df208b54` (staged in `E:\CFStage\code-9a18182`, payload `E:\CFStage\VSCode-win32-x64`)
+- **Rust service (`cloudforge-backend` `main`):** `472c979b2b1d43802e9922a8d21ac99abf8e504c` (protocol version `1`, `x64`, `cloudforge-service.exe` 101,243,904 bytes, SHA-256 `f2b2c4413d462eff72316b60edfcca9cbbf34db17b4f5388441e2ab3521443ef`, built in `E:\CFStage\svc-472c979` → `E:\CFStage\service-472c979`)
+- **AI Studio engine (`cloudforge-agent` `dev`):** `b8eade58b6ea41557334b1169a4031a1d7112ae7` (`cloudforge-agent.exe` SHA-256 `fc2126d4721235b9ea53eaa893987d57b468e61e04166de8207f03e58be1ae5e`, built in `E:\CFStage\agent-b8eade5`)
+- **CloudForge Agents (`cloudforge-orca` `main`):** `d060bfcdcf480d4ade765c9db6a02447804945d6` (built in `E:\CFStage\orca-d060bfc\out\cloudforge-agents\win32-x64-d060bfcdcf48`)
+- **External extensions verified:** `ms-vscode.js-debug` 1.151.0 (SHA-256 `d2192e1dc0475330b306f637e286189981f54ab498655e746a4d81aa3758a4a1`), `AykutSarac.jsoncrack-vscode` 5.1.0 (SHA-256 `7c7bb618e8e7834b9674953206d1e44a1fcb94c10676e2c4ab97121342134753`)
+- **Checks passed:** `checkAiStudio.ts` (`engine`: 18 tools / Architect answered in 2.9 s; `agents`: page opened & answered in 28.4 s against staged `VSCode-win32-x64`), `serviceArtifact.ts --verify`, Inno Setup user-setup compile, copied installer SHA-256 verification. Not run: interactive Windows install/upgrade GUI smoke.
+- **Next:** Run `E:\CFStage\CloudForgeSetup-x64.exe` to install/upgrade and verify live Workbench Chat, CloudForge Agents, Learning Studio + Scenario Builder, Capacities Markdown Page Editor, and fast embedded RAG recall.
+
 ## Full-sweep Agent Chat, narrow-sidebar layout, and PageEditor stability fixes, 31 December 2026
 
 Antigravity, branch `fXrazor/full-sweep-fixes` (worktree `E:\Orca\CloudForge-Code\wrasse`, on `3e103468452`; merged on Dale's word ahead of the Windows x64 installer build).
