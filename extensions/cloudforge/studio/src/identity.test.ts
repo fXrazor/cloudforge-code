@@ -45,7 +45,9 @@ test('directory collection separates locked data, managed and privileged types',
 
 import { createHistory, historyReducer, type Resource, type Architecture } from './model.ts';
 import { terraformCode } from './terraformProjection.ts';
-import { fieldDefinition, eligibleReferenceTargets } from './fieldBindings.ts';
+import { fieldDefinition, eligibleReferenceTargets, resourceRefBindingIssue } from './fieldBindings.ts';
+import { applyLockedAttribute, expressionChoiceError, expressionResourceChoices } from './referenceChoices.ts';
+import { formatStructuredExpression, parseStructuredExpression } from './structuredExpression.ts';
 
 function item(type:string,id:string):Resource {
  return {id,name:id,terraformName:id,kind:'generic',provider:type.startsWith('aws_')?'aws':type.startsWith('google_')?'gcp':'azure',
@@ -195,4 +197,56 @@ test('an inventory pick only becomes a directory data source on explicit use',()
  assert.doesNotMatch(code,/resource "/);
  assert.equal(directoryLookup('azuread_user',selector,'3.10.0'),undefined);
  assert.equal(directoryLookup('azuread_application','not-an-object-id','3.10.0'),undefined);
+});
+
+test('a role assignment principal can be an Active Directory user, group, or the virtual machine identity', () => {
+ const grant = item('azurerm_role_assignment', 'grant');
+ const user = item('azuread_user', 'ada');
+ const group = item('azuread_group', 'team');
+ const vm = item('azurerm_linux_virtual_machine', 'vm');
+ const nic = item('azurerm_network_interface', 'nic');
+ const project = item('google_project', 'proj');
+ const board = graph(grant, user, group, vm, nic, project);
+ const definition = fieldDefinition(grant, { kind: 'setting', name: 'principal_id' });
+ const expressions = eligibleReferenceTargets(board, grant, definition).map(candidate => candidate.expression);
+ assert.ok(expressions.includes('azuread_user.ada.object_id'));
+ assert.ok(expressions.includes('azuread_group.team.object_id'));
+ assert.ok(expressions.includes('azurerm_linux_virtual_machine.vm.identity[0].principal_id'));
+ assert.ok(!expressions.some(expression => expression.startsWith('azurerm_network_interface.')));
+ assert.ok(!expressions.some(expression => expression.startsWith('google_project.')));
+ const dialog = expressionResourceChoices(board, grant, definition);
+ assert.ok(dialog?.choices.some(choice => choice.resource.id === 'ada' && choice.attribute === 'object_id'));
+ assert.ok(dialog?.choices.some(choice => choice.resource.id === 'team' && choice.attribute === 'object_id'));
+ assert.ok(!dialog?.choices.some(choice => choice.resource.id === 'vm'), 'the expression builder cannot write identity[0].principal_id; the reference control still can');
+ assert.ok(!dialog?.choices.some(choice => choice.resource.id === 'nic'));
+});
+
+test('a documented target on another cloud is offered, and a field with no documented target lists no resources', () => {
+ const owner = item('azurerm_linux_virtual_machine', 'vm');
+ const account = item('google_service_account', 'runner');
+ const nic = item('azurerm_network_interface', 'nic');
+ const definition = { name: 'email', type: 'string' as const, description: '', refTypes: ['google_service_account'], refAttr: 'email' };
+ const board = graph(owner, account, nic);
+ assert.deepEqual(eligibleReferenceTargets(board, owner, definition).map(candidate => candidate.expression), ['google_service_account.runner.email']);
+ assert.equal(resourceRefBindingIssue({ refs: [{ resourceId: account.id, attribute: 'email' }] }, board, owner, definition), undefined);
+ assert.match(resourceRefBindingIssue({ refs: [{ resourceId: nic.id, attribute: 'id' }] }, board, owner, definition) ?? '', /does not match/);
+ const serviceAccount = item('google_service_account', 'sa');
+ const project = item('google_project', 'proj');
+ const googleBoard = graph(serviceAccount, project, nic);
+ const projectField = fieldDefinition(serviceAccount, { kind: 'setting', name: 'project' });
+ const limit = expressionResourceChoices(googleBoard, serviceAccount, projectField);
+ assert.equal(limit?.constrained, true);
+ assert.equal(limit?.label, 'Project');
+ assert.equal(limit?.lockedAttribute, 'project_id');
+ assert.deepEqual(limit?.choices.map(choice => [choice.resource.id, choice.attribute]), [['proj', 'project_id']]);
+ assert.equal(expressionChoiceError(parseStructuredExpression('azurerm_network_interface.nic.id'), googleBoard, limit), 'Choose a Project from this architecture.');
+ assert.equal(expressionChoiceError(parseStructuredExpression('google_project.somewhere.project_id'), googleBoard, limit), undefined);
+ assert.equal(formatStructuredExpression(applyLockedAttribute(parseStructuredExpression('google_project.proj.id'), limit)), 'google_project.proj.project_id');
+ assert.equal(formatStructuredExpression(applyLockedAttribute(parseStructuredExpression('"app-${google_project.proj.id}"'), limit)), '"app-${google_project.proj.project_id}"');
+ const username = fieldDefinition(owner, { kind: 'setting', name: 'admin_username' });
+ const loose = expressionResourceChoices(graph(owner, nic, project), owner, username);
+ assert.equal(loose?.constrained, false);
+ assert.deepEqual(loose?.choices, []);
+ assert.equal(expressionChoiceError(parseStructuredExpression('azurerm_network_interface.nic.id'), graph(owner, nic), loose), undefined);
+ assert.equal(expressionResourceChoices(googleBoard, undefined, projectField), undefined);
 });

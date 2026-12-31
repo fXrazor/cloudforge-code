@@ -1,5 +1,21 @@
 # CloudForge Code OSS handoff
 
+## A field lists only the resources its argument accepts, 31 December 2026
+
+The expression editor used to offer every resource on the architecture. It now offers the resource types that argument documents, and nothing when the argument does not name a resource.
+
+Google's `project` and `project_id` arguments take a project id. The editor lists `google_project` resources in this architecture and writes `project_id`. Google documents that as the project id (`my-project`). The resource `id` (`projects/{{project}}`) is the wrong value. The project resource's own project id stays text you type. An Azure or AWS argument named project is not treated as a Google project. An Azure network interface already written into a project field stays visible, and Update stays off until the field points at a project here. A name that is not on the board is left as written. Opening the editor does not change the expression.
+
+A field with no documented target lists no resources. It does not list every resource on the architecture, and it does not list every resource on the same cloud. A variable, and an expression already written, stay.
+
+A documented target is offered even when it is another Terraform provider. `azurerm_role_assignment.principal_id` is the object id of a user, group, or service principal. The reference control now includes an Active Directory user and group (`object_id`) and a virtual machine (`identity[0].principal_id`). A network interface is not a principal. A virtual machine's own arguments, including the admin username, do not take an Active Directory user. That username is text. The expression editor cannot store `identity[0].principal_id`, so the virtual machine stays on the reference control. The user and the group, whose attribute is the plain name `object_id`, appear in the editor.
+
+Arguments whose names do not name a resource stay free text. That includes location, region, and name, and identity stems such as `user_id`. `user_id` is not guessed as an Active Directory user, because that stem is an identity value. The user is offered only where the provider says the argument is an object id.
+
+That rule is the one path for every resource form, including a generated provider form and a module input. Module inputs were the exception: Choose a value listed every resource and every output. An input now uses the same name rule (`resource_group_name`, `project_id`, `vpc_id`). An input that does not name a resource lists no resources. Variables stay. A module output is offered on another field only when its name is the attribute that field reads, such as `vpc_id` or `principal_id`, not every output of the module. An association lists the documented type, including a type from another provider. A check walks every curated argument and every ready-module input. It is not a reading of every provider page. A new argument is covered when its name matches, or when its form sets the target type.
+
+The running Studio uses the built webview, so this shows after that bundle is rebuilt. No installer. Governance stays parked.
+
 ## Governance policy studio and workflow studio, parked 31 December 2026
 
 Dale stopped this before any product code. The record is `docs/superpowers/specs/2026-12-31-governance-policy-studio-and-workflow-studio-design.md`. The grill was not answered. Two studios and one Governance editor are both still open. Do not build it until he reopens it. No installer. No webview rebuild.

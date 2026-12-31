@@ -57,6 +57,22 @@ test('booting from an existing OS disk takes out the image, OS profile and disk 
 	assert.equal(existingOsDiskPatch({ ...withImage, catalogue: { ...vm.catalogue!, type: 'azurerm_managed_disk' } } as Resource), undefined);
 });
 
+test('a Google project argument references only a project id, including on resources the catalogue did not curate', () => {
+	const project = withInferredReferenceTypes('google_database_migration_service_connection_profile', { name: 'project', type: 'string', description: '' });
+	assert.deepEqual(project?.refTypes, ['google_project']);
+	assert.equal(project?.refAttr, 'project_id');
+	assert.equal(project?.refInferred, true);
+	const projectId = withInferredReferenceTypes('google_project_iam_member', { name: 'project_id', type: 'string', description: '' });
+	assert.deepEqual(projectId?.refTypes, ['google_project']);
+	assert.equal(projectId?.refAttr, 'project_id');
+	const own = withInferredReferenceTypes('google_project', { name: 'project_id', type: 'string', description: '' });
+	assert.equal(own?.refTypes, undefined, 'the project id being created is not a reference to another project');
+	const azure = withInferredReferenceTypes('azurerm_linux_virtual_machine', { name: 'project', type: 'string', description: '' });
+	assert.equal(azure?.refTypes, undefined);
+	const kept = withInferredReferenceTypes('google_compute_network', { name: 'project', type: 'string', description: '', refTypes: ['google_folder'] });
+	assert.deepEqual(kept?.refTypes, ['google_folder']);
+});
+
 test('provider-form name fields reference the target name, not its id', () => {
 	const group = withInferredReferenceTypes('azurerm_subnet', { name: 'resource_group_name', type: 'string', description: '', refTypes: ['azurerm_resource_group'] });
 	assert.equal(group?.refAttr, 'name');

@@ -124,10 +124,10 @@ export function associationOptions(type: string, candidates: readonly string[]):
 	return options.sort((a, b) => a.label.localeCompare(b.label));
 }
 
-/** Resources on the canvas that can be the other end of `option` (same provider, matching type). */
+/** Resources on the canvas that can be the other end of `option` (the documented type, including another provider). */
 export function associationTargets(architecture: Architecture, resource: Resource, option: AssociationOption): Resource[] {
 	if (!option.other) { return []; }
-	return architecture.resources.filter(item => item.id !== resource.id && item.provider === resource.provider && option.other!.refTypes.includes(resourceDefinition(item).type));
+	return architecture.resources.filter(item => item.id !== resource.id && option.other!.refTypes.includes(resourceDefinition(item).type));
 }
 
 /** Whether `resource` is already joined to `target` (or to anything, without a target) by `option`. */

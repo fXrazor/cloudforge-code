@@ -36,6 +36,8 @@ test('creating an association wires both ends, sits in its subnet, and shows as 
 	const subnet = make('snet', 'azurerm_subnet', { kind: 'subnet' });
 	const architecture: Architecture = { name: 'a', resources: [nsg, subnet], items: [], connections: [] };
 	assert.deepEqual(associationTargets(architecture, nsg, option).map(item => item.id), ['snet']);
+	const foreign = make('snet-other', 'azurerm_subnet', { kind: 'subnet', provider: 'aws' });
+	assert.deepEqual(associationTargets({ ...architecture, resources: [...architecture.resources, foreign] }, nsg, option).map(item => item.id), ['snet', 'snet-other']);
 	const entry = { type: option.type, label: option.label, service: 'Network', category: 'Security', icon: '', fields: [] };
 	const association = buildAssociation(architecture, nsg, option, subnet, entry, 'assoc');
 	assert.equal(association.parentId, 'snet', 'placed in the subnet, which supplies subnet_id');

@@ -284,7 +284,10 @@ export function searchDirectoryRoles(query: string, limit = 40): ServiceRole[] {
 // ---------- Principals ----------
 const principalAttribute: Record<string, string> = {
 	azurerm_user_assigned_identity: 'principal_id',
+	// azurerm_role_assignment.principal_id is the object id of a user, group, or service principal. Not the application id.
 	azuread_service_principal: 'object_id',
+	azuread_user: 'object_id',
+	azuread_group: 'object_id',
 	// The kubelet identity pulls images and reads node-level resources. The control-plane identity is identity[0].principal_id.
 	azurerm_kubernetes_cluster: 'kubelet_identity[0].object_id',
 	aws_iam_role: 'name',

@@ -198,7 +198,7 @@ export function eligibleReferenceTargets(architecture: Architecture, resource: R
 	let cyclic: ReadonlySet<string> | undefined;
 	const candidates: ResourceRefCandidate[] = architecture.resources
 		.filter(candidate => {
-			if (candidate.id === resource.id || candidate.kind === 'module' || candidate.provider !== resource.provider) { return false; }
+			if (candidate.id === resource.id || candidate.kind === 'module') { return false; }
 			const candidateType = resourceDefinition(candidate).type;
 			if (!definition.refTypes?.includes(candidateType)) { return false; }
 			const pinned = liveSchemas?.[schemaKey(candidateType,candidate.blockKind)];
@@ -217,15 +217,38 @@ export function eligibleReferenceTargets(architecture: Architecture, resource: R
 				...(inUseBy ? { inUseBy } : {}),
 			};
 		});
-	for (const candidate of architecture.resources) {
-		if (candidate.kind !== 'module' || candidate.meta?.count || candidate.meta?.forEach) { continue; }
-		cyclic ??= cyclicReferenceTargets(architecture, resource.id);
-		if (cyclic.has(candidate.id)) { continue; }
-		for (const output of moduleOutputs(candidate)) {
-			if (!output.sensitive) { candidates.push({ resource: candidate, attribute: output.name, expression: resourceAddress(candidate) + '.' + output.name }); }
+	// A module output is not a provider type. Offer it only when its name is an attribute this field reads (`vpc_id`, `project_id`, `principal_id`).
+	const acceptedOutputs = moduleOutputNames(definition, mapping);
+	if (acceptedOutputs.size > 0) {
+		for (const candidate of architecture.resources) {
+			if (candidate.kind !== 'module' || candidate.meta?.count || candidate.meta?.forEach) { continue; }
+			cyclic ??= cyclicReferenceTargets(architecture, resource.id);
+			if (cyclic.has(candidate.id)) { continue; }
+			for (const output of moduleOutputs(candidate)) {
+				if (!output.sensitive && acceptedOutputs.has(output.name)) { candidates.push({ resource: candidate, attribute: output.name, expression: resourceAddress(candidate) + '.' + output.name }); }
+			}
 		}
 	}
 	return candidates;
+}
+
+/** Names a module output may use for this field. Bare `id` and `name` are not enough: too many modules export them. */
+function moduleOutputNames(definition: AttrDef, mapping: ReturnType<typeof identityPort>): ReadonlySet<string> {
+	const names = new Set<string>();
+	const add = (attribute: string) => {
+		const simple = attribute.split('.').pop() ?? attribute;
+		if (simple !== 'id' && simple !== 'name' && /^[A-Za-z_][A-Za-z0-9_]*$/.test(simple)) { names.add(simple); }
+	};
+	if (mapping) { for (const attribute of Object.values(mapping.attributes)) { add(attribute); } }
+	else if (definition.refAttr) { add(definition.refAttr); }
+	const suffix = (definition.refAttr ?? 'id').split('.').pop() ?? 'id';
+	if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(suffix)) {
+		for (const type of definition.refTypes ?? []) {
+			const stem = type.slice(type.indexOf('_') + 1);
+			if (stem) { names.add(stem + '_' + suffix); }
+		}
+	}
+	return names;
 }
 
 /**
@@ -233,7 +256,8 @@ export function eligibleReferenceTargets(architecture: Architecture, resource: R
  * lists no exports). A reference inferred from a `*_name` argument reads the target's `name`.
  */
 function referenceableAttribute(type: string, attribute: string, definition: AttrDef, liveSchemas?: LiveSchemaMap): boolean {
-	if (attribute === 'id' || (definition.refInferred && attribute === 'name')) { return true; }
+	// refAttr is the attribute the provider documents for this argument, including one a short exported list omits.
+	if (attribute === 'id' || attribute === definition.refAttr || (definition.refInferred && attribute === 'name')) { return true; }
 	return (getDef(type)?.exported ?? []).includes(attribute) || liveSchemaOutputs(liveSchemas?.[type]).includes(attribute);
 }
 
@@ -289,7 +313,7 @@ export function resourceRefBindingIssue(binding: ResourceRefBinding | undefined,
 			if (!moduleOutputs(target).some(output => output.name === entry.attribute && !output.sensitive)) { return 'This module does not export that value.'; }
 			continue;
 		}
-		if (!definition.refTypes?.includes(targetType) || target.provider !== resource.provider) {
+		if (!definition.refTypes?.includes(targetType)) {
 			return 'The referenced resource type does not match this field.';
 		}
 		const mapping = identityPort(resourceDefinition(resource).type,definition.name);
