@@ -33,7 +33,7 @@
 /* Header */
 .dc-header { display: flex; align-items: center; gap: 16px; padding: 14px 24px; border-bottom: 1px solid var(--border); background: var(--surface); }
 .dc-title { flex: 1; min-width: 0; }
-.dc-title h2 { display: flex; align-items: baseline; gap: 10px; margin: 0; font-size: 17px; font-weight: 650; letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dc-title h2 { display: flex; align-items: baseline; gap: 10px; margin: 0; font-size: 17px; font-weight: 600; letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dc-title h2 span { color: var(--muted); font-size: 13px; font-weight: 500; }
 .dc-title p { margin: 3px 0 0; display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--muted); font-size: 12px; }
 .dc-elapsed { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
@@ -66,7 +66,7 @@
 .dc-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; padding: 12px 24px; }
 .dc-overview { display: flex; align-items: center; gap: 28px; }
 .dc-overview-progress { display: grid; grid-template-columns: auto auto; align-items: baseline; column-gap: 8px; row-gap: 6px; min-width: 200px; }
-.dc-overview-progress strong { font-size: 22px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.dc-overview-progress strong { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .dc-overview-progress strong span { color: var(--muted); font-size: 15px; font-weight: 500; }
 .dc-overview-progress small { color: var(--muted); }
 .dc-overview-progress .dc-tally-bar { grid-column: 1 / -1; }
@@ -85,7 +85,7 @@
 .dc-search input { width: 180px; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; }
 .dc-search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .dc-select { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; height: 32px; padding: 0 4px 0 10px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); color: var(--muted); }
-.dc-select select { height: 28px; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; font-weight: 550; }
+.dc-select select { height: 28px; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; font-weight: 500; }
 .dc-segment { display: inline-flex; padding: 2px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); }
 .dc-segment button { border: 0; border-radius: 7px; padding: 4px 10px; color: var(--muted); background: transparent; white-space: nowrap; }
 .dc-segment button[aria-pressed='true'] { color: var(--text); background: var(--hover); font-weight: 600; }
@@ -107,7 +107,7 @@
 
 /* Step headers above the columns */
 .dc-wave { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%; color: var(--muted); text-align: center; cursor: help; }
-.dc-wave strong { color: var(--text); font-size: 12px; font-weight: 650; letter-spacing: 0.02em; }
+.dc-wave strong { color: var(--text); font-size: 12px; font-weight: 600; letter-spacing: 0.02em; }
 .dc-wave small { font-size: 11px; }
 
 /* Scope bands: one block per place Terraform deploys into */
@@ -120,7 +120,7 @@
 .dc-band.is-collapsed header { height: 100%; }
 .dc-band-toggle { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 7px; color: var(--muted); background: transparent; }
 .dc-band-toggle:hover { color: var(--text); background: var(--hover); }
-.dc-band-kind { padding: 2px 8px; border-radius: 999px; font-size: 10.5px; font-weight: 650; color: var(--accent); background: var(--accent-soft); }
+.dc-band-kind { padding: 2px 8px; border-radius: 999px; font-size: 10.5px; font-weight: 600; color: var(--accent); background: var(--accent-soft); }
 .dc-band.kind-root .dc-band-kind, .dc-band.kind-service .dc-band-kind { color: var(--muted); background: color-mix(in srgb, var(--muted) 12%, transparent); }
 .dc-band header strong { min-width: 0; font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dc-band-tally { margin-left: auto; color: var(--muted); font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -177,9 +177,9 @@
 .dc-inspector > header .dc-orb img { width: 24px; height: 24px; }
 .dc-inspector .dc-orb.is-completed { border-color: var(--ok); } .dc-inspector .dc-orb.is-failed { border-color: var(--danger); }
 .dc-inspector .dc-orb.is-creating, .dc-inspector .dc-orb.is-updating, .dc-inspector .dc-orb.is-replacing, .dc-inspector .dc-orb.is-destroying { border-color: var(--dc-live); }
-.dc-inspector h3 { margin: 0; font-size: 15px; font-weight: 650; word-break: break-all; }
+.dc-inspector h3 { margin: 0; font-size: 15px; font-weight: 600; word-break: break-all; }
 .dc-inspector header p { margin: 2px 0 0; color: var(--muted); }
-.dc-inspector h4 { margin: 0 0 8px; font-size: 11.5px; font-weight: 650; letter-spacing: 0.03em; color: var(--muted); }
+.dc-inspector h4 { margin: 0 0 8px; font-size: 11.5px; font-weight: 600; letter-spacing: 0.03em; color: var(--muted); }
 .dc-inspector section { padding-top: 14px; border-top: 1px solid var(--border); }
 .dc-inspector .dc-pill { align-self: flex-start; }
 .dc-note { display: flex; align-items: flex-start; gap: 7px; margin: 0; padding: 9px 11px; border-radius: 10px; color: var(--warn); background: color-mix(in srgb, var(--warn) 10%, transparent); overflow-wrap: anywhere; }
