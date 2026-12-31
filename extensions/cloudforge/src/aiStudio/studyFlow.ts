@@ -42,6 +42,8 @@ export interface StudyHost {
 	build?(question: StudyQuestion, shown: boolean, exam?: string, bankId?: string): Promise<ScenarioPackage | boolean>;
 	/** Opens or switches the materialized sandbox scenario canvas in place. */
 	openScenario?(scenario: ScenarioPackage, state: 'before' | 'after'): Promise<void>;
+	/** Opens the isolated sandbox Terraform HCL file beside Learning Studio. */
+	openScenarioCode?(scenario: ScenarioPackage, state: 'before' | 'after'): Promise<void>;
 	/** Focuses a Terraform resource address inside the open scenario canvas. */
 	focusScenarioResource?(address: string): Promise<void>;
 	profile(): unknown;
@@ -806,6 +808,38 @@ export class StudyFlow {
 		}
 		if (action === 'scenarioOpenCanvas' && this.activeScenario) {
 			await this.host.openScenario?.(this.activeScenario, this.scenarioRevealed ? this.scenarioState : 'before');
+			return;
+		}
+		if (action === 'scenarioOpenCode' && this.activeScenario) {
+			await this.host.openScenarioCode?.(this.activeScenario, this.scenarioRevealed ? this.scenarioState : 'before');
+			return;
+		}
+		if (action === 'scenarioDelete' && id) {
+			const target = this.scenarios.find(s => s.id === id);
+			if (!await this.host.confirm(`Delete saved scenario "${target?.title ?? id}" and its isolated sandbox folder?`, 'Delete')) { return; }
+			await this.run(undefined, async () => {
+				await this.host.call('deleteScenario', { scenarioId: id });
+				if (this.activeScenario?.id === id) {
+					this.activeScenario = undefined;
+					this.scenarioState = 'before';
+					this.scenarioRevealed = false;
+				}
+				await this.refresh();
+				this.done = 'Saved scenario deleted.';
+			});
+			return;
+		}
+		if (action === 'studySearchStart' && id && id.includes('/')) {
+			const slash = id.indexOf('/');
+			const bankId = id.slice(0, slash);
+			const questionId = id.slice(slash + 1);
+			if (bankId && questionId) {
+				await this.run(undefined, () => this.begin({
+					mode: this.profile.hints === false ? 'practice' : 'guided',
+					banks: [bankId],
+					questions: [questionId]
+				}));
+			}
 			return;
 		}
 		if (action === 'scenarioFocus' && typeof answer === 'string') {

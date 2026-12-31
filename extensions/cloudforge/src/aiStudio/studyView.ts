@@ -50,7 +50,7 @@ function home(state: StudyState): ThreadPart[] {
 	if (state.scenarios?.length) {
 		parts.push({
 			key: 'scenarios',
-			html: `<section><h3>Saved interactive scenarios</h3><div class="cards">${state.scenarios.slice(0, 12).map(s => `<article class="bank"><strong>${escapeHtml(s.title)}</strong><span class="muted">${escapeHtml(s.provider)} · Saved in Learning DB</span><div class="actions">${button('scenarioOpenSaved', 'Open on Canvas', { id: s.id, kind: 'primary' })}</div></article>`).join('')}</div></section>`
+			html: `<section><h3>Saved interactive scenarios</h3><div class="cards">${state.scenarios.slice(0, 12).map(s => `<article class="bank"><strong>${escapeHtml(s.title)}</strong><span class="muted">${escapeHtml(s.provider)} · Saved in Learning DB</span><div class="actions">${button('scenarioOpenSaved', 'Open on Canvas', { id: s.id, kind: 'primary' })}${button('scenarioDelete', 'Delete', { id: s.id })}</div></article>`).join('')}</div></section>`
 		});
 	}
 	const tried = state.progress.flatMap(({ id, domains }) => domains.some(domain => domain.tried) ? [{ id, domains }] : []);
@@ -84,7 +84,7 @@ function searchSection(state: StudyState): ThreadPart {
 				<strong>${escapeHtml(hit.text || hit.scenario.slice(0, 140))}</strong>
 				<span class="muted small">${escapeHtml([hit.bankName, hit.domain ?? '', hit.hasScenario ? 'Has Scenario' : ''].filter(Boolean).join(' · '))}</span>
 			</div>
-			${button('studyBank', 'Open Bank', { id: hit.bankId })}
+			<div class="actions">${button('studySearchStart', 'Study', { id: `${hit.bankId}/${hit.id}`, kind: 'primary' })}${button('studyBank', 'Open Bank', { id: hit.bankId })}</div>
 		</div>`).join('')}</div>`
 		: query || filter !== 'all'
 			? '<p class="muted small">No imported questions matched that search yet.</p>'

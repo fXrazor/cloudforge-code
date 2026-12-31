@@ -12,6 +12,7 @@
 //   and the universal isolated Question -> Interactive Canvas Scenario Builder.
 
 import { randomBytes } from 'node:crypto';
+import * as path from 'node:path';
 import {
 	commands, l10n, Uri, ViewColumn, window,
 	type Disposable, type ExtensionContext, type Webview, type WebviewPanel, type WebviewView, type WebviewViewProvider
@@ -107,6 +108,7 @@ export class LearningWorkbench implements WebviewViewProvider, Disposable {
 			tutor: async message => { await this.host.tutor?.(message); },
 			build: async (question, shown, _exam, bankId) => this.buildOrOpenScenario(bankId ?? 'bank-study', question, shown),
 			openScenario: async (scenario, state) => { await this.materializeAndOpen(scenario, state); },
+			openScenarioCode: async (scenario, state) => { await this.materializeAndOpenCode(scenario, state); },
 			focusScenarioResource: async address => {
 				const active = this.flow.state.activeScenario;
 				const state = this.flow.state.scenarioState ?? 'before';
@@ -171,6 +173,19 @@ export class LearningWorkbench implements WebviewViewProvider, Disposable {
 		const res = await this.host.callService('study', { op: 'materializeScenario', scenarioId: scenario.id, state });
 		const folder = res.ok ? (res.value as { folder?: string })?.folder ?? '' : '';
 		await this.host.openSandboxCanvas?.(scenario, state, folder, ViewColumn.One);
+	}
+
+	private async materializeAndOpenCode(scenario: ScenarioPackage, state: 'before' | 'after'): Promise<void> {
+		const res = await this.host.callService('study', { op: 'materializeScenario', scenarioId: scenario.id, state });
+		if (!res.ok) { return; }
+		const payload = res.value as { folder?: string; files?: string[] };
+		if (!payload.folder) { return; }
+		const firstFile = payload.files?.find(f => f.endsWith('.tf')) ?? 'main.tf';
+		await window.showTextDocument(Uri.file(path.join(payload.folder, firstFile)), {
+			viewColumn: ViewColumn.One,
+			preview: true,
+			preserveFocus: false
+		});
 	}
 
 	resolveWebviewView(webviewView: WebviewView): void {

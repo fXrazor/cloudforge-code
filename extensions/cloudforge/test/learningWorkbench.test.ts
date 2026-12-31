@@ -70,8 +70,13 @@ test('Learning Dashboard home shows hybrid search, saved scenarios, and omits ol
 	assert.match(html, /What happens if you update VNet1 IP address space/);
 	assert.match(html, /Saved interactive scenarios/);
 	assert.match(html, /VNet Peering IP Update/);
+	assert.match(html, /data-action="studySearchStart"/);
+	assert.match(html, /data-action="scenarioDelete"/);
 	assert.doesNotMatch(html, /New questions, written by AI/);
 	assert.doesNotMatch(html, /The questions CloudForge used to bring/);
+
+	await flow.action('scenarioDelete', 'scen-1');
+	assert.ok(calls.some(([op, p]) => op === 'deleteScenario' && p?.scenarioId === 'scen-1'));
 });
 
 test('Learning Sidebar and Dashboard HTML enforce nonce CSP and escape untrusted titles', () => {

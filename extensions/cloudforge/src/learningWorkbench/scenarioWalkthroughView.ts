@@ -98,6 +98,7 @@ export function renderScenarioWalkthrough(view: WalkthroughViewState): string {
 			</div>
 			<div class="actions">
 				<button type="button" class="primary" data-action="scenarioOpenCanvas">Open Sandbox Canvas</button>
+				<button type="button" class="plain" data-action="scenarioOpenCode" title="Open the isolated sandbox Terraform HCL file beside Learning Studio">View HCL</button>
 				<button type="button" class="plain" data-action="scenarioClose" title="Hide scenario walkthrough">Close</button>
 			</div>
 		</header>
