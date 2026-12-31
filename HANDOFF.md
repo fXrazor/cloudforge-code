@@ -1,5 +1,14 @@
 # CloudForge Code OSS handoff
 
+## Phase 3 · Filtered instances and generated keys
+
+Codex integration on codex/live-modules-m1. CloudForge-Code E:/CF-live-L1-f102cbc #207 from 3c971611010 to f69e19852ec. CloudForge-Backend E:/CF-M1-service #92 from dc849ab to a406659. Both remain drafts. Preserve the desktop stack. No desktop, installer, merge, deployment or public discovery.
+
+- [x] Backend service/src/modules/input_uses.rs and protocol v1 follow whole local aliases and describe supported for expressions without sending literal keys or expression text. Desktop protocol, serviceAdapters, webviewBridge and localInputs verify the caller collection, build instance addresses and require shared approval. Existing form and live save controls unchanged.
+- [x] Supports original index or map key, string value, field, two string fields joined with - or _, optional boolean field filters, length of filtered lists, keys/values length and distinct/toset string counts. Filtered count renumbers while index keys preserve their original positions. Duplicates, stale/unknown inputs, missing fields, empty results and over-budget expansion stay locked. Keep limits of 512 input entries for projections, 32 output instances per call and 512 traversal steps.
+- [x] Sequential checks passed. 84 focused tests across the prior twelve suites including localInputs and serviceAdapters, 48 live-edit tests, syntax transforms, diff checks and protocol fixtures. Offline single-job E:/CFStage/phase3-input-uses Rust harness passed 14 tests including a temporary fixture exporting parser output. A temporary Node check passed this output through parseModuleInspection and resolveCalls and verified approval for two active composite keys with a third disabled. No full build or live desktop verification.
+- [ ] Next on a build host run paired service and type checks, then a real multi-file save, reopen, Undo and plan comparison with generated keys. Arbitrary functions, grouping, complex predicates, resource-derived values, repeated roots and plan-only identities require Terraform. Do not infer writable fields from incomplete evidence.
+
 ## Phase 3 · Calculated child instances, network maps and renames
 
 Codex owns integration on codex/live-modules-m1. CloudForge-Code E:/CF-live-L1-f102cbc #207 from 82f4e0efe3c to 98cbe95186a. CloudForge-Backend E:/CF-M1-service #92 from d2f6a7a to 1298613. Preserve the existing stack. Both PRs remain drafts. No desktop, deployment, installer, merge or public discovery.
