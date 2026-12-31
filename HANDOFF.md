@@ -1,5 +1,16 @@
 # CloudForge Code OSS handoff
 
+## Design-system CSS consistency cleanup from `lungfish` subagent audits, 31 December 2026
+
+Antigravity, branch `fXrazor/design-system-audit-cleanup` (worktree `E:\Orca\CloudForge-Code\wrasse`; merged on Dale's word, no installer built). Audited the 4 read-only design-system subagent reports from `lungfish` (`ses_d33ce9c77ffeSkjV9pere7dnLq`) and applied the genuinely valuable theme-token and typography fixes on top of `main` without altering or overriding the merged Capacities Markdown Page Editor.
+
+- **Theme-token palette cleanup (`studio/src/editor-refinement.css`, `studio/src/styles.css`, `studio/src/documents/preview/preview.css`):**
+  - Replaced hardcoded accent/danger hex and `rgba(109, 74, 255, ...)` literals in `.field-value-mode`, `.variable-configurator`, `.module-notice`, `.quick-modules`, `.node-comment-pin`, `.page-foot [role="alert"]`, and the Documents preview shell with `--accent`, `--accent-solid`, `--accent-ink`, `--on-accent`, `--danger`, `--border`, and `--panel-2` tokens so light and dark themes stay consistent.
+- **Standardized typography weights (`styles.css`, `documents.css`, `editor-refinement.css`, `deployment-centre.css`, `deployPlan.css`, `technical-graph.css`):**
+  - Normalized 107 off-scale intermediate font weights (`550` → `500`, `620`/`640`/`650`/`670`/`680` → `600`) onto the standard `400 / 500 / 600 / 700` weight scale for crisp rendering across OS fonts.
+- **Not applied (false positives / deliberate exceptions):** SVG `<g role="button">` in `TechnicalGraph.tsx` (standard SVG ARIA pattern), combobox/listbox autocompletes (`CommandBar`, `QuickAdd`, `PageEditor`), intentional brand/swatch/syntax palettes, and editorial Markdown font sizes.
+- **Checks:** Studio `corepack pnpm run check` (`tsc --noEmit`, 0 errors), `node --test src/pageEditor.test.ts` (**20/20 pass** including `colourRules` CSS invariant), `node build.ts` (clean). Not run: packaged Windows installer or interactive VS Code desktop GUI smoke. `E:\Orca\CloudForge-Code\lungfish` has no remaining unported changes and is safe to delete.
+
 ## Capacities-style Markdown Page Editor polish & Grok `lungfish` work pulled in, 31 December 2026
 
 Antigravity, merged on Dale's word: `cloudforge-code` PR #206 (branch `fXrazor/agents-create-arch-and-workbench-fixes`), paired with `cloudforge-backend` PR #93 (`fXrazor/backend-next-wave`) and `cloudforge-orca` PR #16 (`fXrazor/agents-new-architecture-launcher`); no installer built. Pulled Grok's uncommitted page-editor work from `E:\Orca\CloudForge-Code\lungfish` cleanly onto the newer `wrasse` page editor (preserving `wrasse`'s `<details>`/`toggle_title` toggles, multi-block dock, floating text strip, columns, groups, and sticky `Contents` rail) and matched Dale's Capacities reference screenshots across date picking, square tick boxes, toggles, and inline table editing.
