@@ -1934,7 +1934,7 @@ export function parseModuleInspection(value: unknown, architectureName: string):
 	const moduleLabel = `${architectureName} / module.${modulePath.join('.')}`;
 	const graph = value.status === 'local' ? parseChildModuleGraph(value.graph, moduleLabel) : null;
 	const moduleRevision = isSha256(value.moduleRevision) ? value.moduleRevision : undefined;
-	const directBindings: { input: string; address: string; path: string }[] = [];
+	const directBindings: { input: string; inputPath?: string[]; address: string; path: string }[] = [];
 	if (value.directBindings !== undefined) {
 		if (!graph || graph.sourceRevision !== moduleRevision || value.sourceKind !== 'local' ||
 			graph.workspaceId !== value.workspaceId || graph.architectureId !== value.architectureId ||
@@ -1946,7 +1946,10 @@ export function parseModuleInspection(value: unknown, architectureName: string):
 			if (!isRecord(binding) || !isNonEmptyString(binding.input, 128) || !isNonEmptyString(binding.address, 257) ||
 				!isNonEmptyString(binding.path, 257) || !/^[\w-]+(?:\.[\w-]+)?$/.test(binding.path) ||
 				!addresses.has(binding.address) || !variables.some(v => v.name === binding.input && !v.sensitive)) { return undefined; }
-			directBindings.push({ input: binding.input, address: binding.address, path: binding.path });
+			const parts = binding.inputPath;
+			if (parts !== undefined && (!Array.isArray(parts) || !parts.length || parts.length > 8 ||
+				!parts.every(part => isNonEmptyString(part, 128) && /^[\w-]+$/.test(part)))) { return undefined; }
+			directBindings.push({ input: binding.input, ...(parts ? { inputPath: [...parts] } : {}), address: binding.address, path: binding.path });
 		}
 	}
 

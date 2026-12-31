@@ -648,7 +648,7 @@ export interface CanvasModuleInspection {
 	readonly source: string;
 	readonly moduleRevision?: string;
 	readonly callerRevision?: string;
-	readonly directBindings?: readonly { readonly input: string; readonly address: string; readonly path: string }[];
+	readonly directBindings?: readonly { readonly input: string; readonly inputPath?: readonly string[]; readonly address: string; readonly path: string }[];
 	readonly passedInputs: readonly string[];
 	readonly variables: readonly CanvasModuleVariable[];
 	readonly outputs: readonly CanvasModuleOutput[];

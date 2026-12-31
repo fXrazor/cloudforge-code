@@ -403,6 +403,11 @@ test('Stage 7 module inspection adapter and Webview requestModule validation san
 	const binding = { input: 'resource_group_name', address: 'azurerm_virtual_network.vnet', path: 'resource_group_name' };
 	const updated = { ...evidence, directBindings: [binding] };
 	assert.deepEqual(parseModuleInspection(updated, 'Hub')?.directBindings, [binding]);
+	const member = { ...binding, inputPath: ['network', 'subnet'] };
+	assert.deepEqual(parseModuleInspection({ ...updated, directBindings: [member] }, 'Hub')?.directBindings, [member]);
+	for (const inputPath of [[], ['..'], ['x.y'], 'x', Array(9).fill('x')]) {
+		assert.equal(parseModuleInspection({ ...updated, directBindings: [{ ...binding, inputPath }] }, 'Hub'), undefined);
+	}
 	for (const bad of [{ input: 'undeclared' }, { address: 'module.sub' }, { path: '../other' }]) {
 		assert.equal(parseModuleInspection({ ...updated, directBindings: [{ ...binding, ...bad }] }, 'Hub'), undefined);
 	}
