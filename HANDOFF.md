@@ -2,7 +2,7 @@
 
 ## Capacities-style Markdown Page Editor polish & Grok `lungfish` work pulled in, 31 December 2026
 
-Antigravity, branch `fXrazor/agents-create-arch-and-workbench-fixes` (Draft PR #206, worktree `E:\Orca\CloudForge-Code\wrasse`; not merged, no installer built). Pulled Grok's uncommitted page-editor work from `E:\Orca\CloudForge-Code\lungfish` cleanly onto the newer `wrasse` page editor (preserving `wrasse`'s `<details>`/`toggle_title` toggles, multi-block dock, floating text strip, columns, groups, and sticky `Contents` rail) and matched Dale's Capacities reference screenshots across date picking, square tick boxes, toggles, and inline table editing.
+Antigravity, merged on Dale's word: `cloudforge-code` PR #206 (branch `fXrazor/agents-create-arch-and-workbench-fixes`), paired with `cloudforge-backend` PR #93 (`fXrazor/backend-next-wave`) and `cloudforge-orca` PR #16 (`fXrazor/agents-new-architecture-launcher`); no installer built. Pulled Grok's uncommitted page-editor work from `E:\Orca\CloudForge-Code\lungfish` cleanly onto the newer `wrasse` page editor (preserving `wrasse`'s `<details>`/`toggle_title` toggles, multi-block dock, floating text strip, columns, groups, and sticky `Contents` rail) and matched Dale's Capacities reference screenshots across date picking, square tick boxes, toggles, and inline table editing.
 
 - **Capacities Two-Column Date Picker & `/outline` Heading Jumper (`studio/src/pageEditor/DatePicker.tsx`, `pagePlugins.ts`, `PageEditor.tsx`, `documents/Properties.tsx`, `styles.css`, `documents.css`):**
   - Built reusable two-column `DatePicker` matching Capacities: top date + optional time pill, `< Month ▾ Year ▾ >` quick selectors, full 42-cell 6×7 calendar matrix (`calendarMatrix`) with dimmed outside-month days, hairline-divided presets (`Yesterday`, `Today`, `Tomorrow`, `In 1 week`, `In 2 weeks`), `End Date` range switch, and `Cancel`/`Confirm` actions.
@@ -17,7 +17,7 @@ Antigravity, branch `fXrazor/agents-create-arch-and-workbench-fixes` (Draft PR #
 
 ## Standalone Learning Studio Workbench, Pure-Rust PDF/OCR + Vision Rescue, and Universal Question → Interactive Canvas Scenario Builder, 31 December 2026
 
-Antigravity, branch `fXrazor/agents-create-arch-and-workbench-fixes` (Draft PR #206, worktree `E:\Orca\CloudForge-Code\wrasse`), paired with `cloudforge-backend` branch `fXrazor/backend-next-wave` (Draft PR #93, worktree `E:\CFStage\backend-live-canvas-fix`; none merged, no installer built). Approved specs & checklists saved under `spec/learning-and-search-capability-map.md`, `spec/SPEC-*.md`, `tasks/learning-and-search-plan.md`, and `tasks/learning-and-search-todo.md`.
+Antigravity, merged on Dale's word: `cloudforge-code` PR #206 (`fXrazor/agents-create-arch-and-workbench-fixes`), paired with `cloudforge-backend` PR #93 (`fXrazor/backend-next-wave`; no installer built). Approved specs & checklists saved under `spec/learning-and-search-capability-map.md`, `spec/SPEC-*.md`, `tasks/learning-and-search-plan.md`, and `tasks/learning-and-search-todo.md`.
 
 - **Dedicated Learning Studio Activity Bar & full-screen Dashboard (`package.json`, `package.nls.json`, `resources/learning/learning-mark*.svg`, `src/learningWorkbench/*`, `src/extension.ts`, `src/aiStudio/aiStudio.ts`, `src/aiStudio/aiStudioView.ts`):**
   - Added the standalone `cloudforge-learning` Activity Bar container (square monochrome `learning-mark.svg`) + compact `cloudforge.learning.sidebar` navigation view and full-screen `cloudforge.learningDashboard` editor tab (violet `#8B5CF6` `learning-mark-purple.svg`).
@@ -35,7 +35,7 @@ Antigravity, branch `fXrazor/agents-create-arch-and-workbench-fixes` (Draft PR #
 
 ## CloudForge Agents New Architecture launcher, auto-registration, and Studio Workbench + test-suite fixes, 30–31 December 2026
 
-Antigravity, branch `fXrazor/agents-create-arch-and-workbench-fixes` (Draft PR #206, on `26299a0c43a`), paired with `cloudforge-orca` branch `fXrazor/agents-new-architecture-launcher` (Draft PR #16, on `c2bae988a12`) and `cloudforge-backend` branch `fXrazor/backend-next-wave` (Draft PR, on `80a4bd1`; none merged, no installer built).
+Antigravity, merged on Dale's word: `cloudforge-code` PR #206, `cloudforge-orca` PR #16, and `cloudforge-backend` PR #93 (no installer built).
 
 - **Create brand-new CloudForge architectures & projects directly from CloudForge Agents (`cloudforge-orca` `edition-host-bridge.ts`, `AddProjectMenuOpenContent.tsx`; desktop `agentsView.ts`, `aiStudio.ts`, `agents.ts`, `extension.ts`):**
   - Added **New CloudForge architecture…** and **New CloudForge project…** to the top of the **+ Add project** menu in CloudForge edition (`requestEditionCreate` → `cloudforge-agents-create` → `cloudforge.createArchitecture` / `cloudforge.createProject`).
@@ -47,6 +47,39 @@ Antigravity, branch `fXrazor/agents-create-arch-and-workbench-fixes` (Draft PR #
   - Updated `resources/policies/company.schema.json` and `test/planChecks.test.ts` to document and validate all 10 `company.json` properties including CrossGuard engine controls (`enforcement`, `enforce_on_build`, `default_tags`, `rule_levels`), restoring JSON Schema autocomplete and resolving the `planChecks.test.ts` failure.
   - Fixed `aiStudio.ts` + `agents.ts` lifecycle edge cases: `handSelectedToAgents()` now awaits `agentStudio.show()` before launching the task; `launchTask()` and `handoffConversation()` re-sync `show()` when the open architecture changed since Agents was last focused; `fillAgents()` disposes its webview message listener on panel close; `syncActiveCanvasWatch()` clears stale `agUiFolder` immediately on architecture switch; `Agents.watched()` prefers `this.active` over stale `this.shown` when live editing is off; and `Agents.setLive()` pauses background canvas polling while awaiting user confirmation so edits aren't prematurely refused mid-toggle.
 - **Checks:** Desktop `tsc -p extensions/cloudforge/tsconfig.json --noEmit` (0 errors), Studio `tsc --noEmit` (0 errors), **full Studio test suite** `node --experimental-strip-types --test src\*.test.ts` (**1,063 pass, 0 fail**), **full Desktop test suite** `node --experimental-strip-types --test test\*.test.ts` (**997 pass, 0 fail, 1 skipped**); `cloudforge-orca` `Bun.Transpiler` verification passed for `edition-host-bridge.ts` and `AddProjectMenuOpenContent.tsx`. Not run: full Vitest DOM render in `orca-model-picker` or packaged Windows installer.
+
+## A field lists only the resources its argument accepts, 31 December 2026
+
+The expression editor used to offer every resource on the architecture. It now offers the resource types that argument documents, and nothing when the argument does not name a resource.
+
+Google's `project` and `project_id` arguments take a project id. The editor lists `google_project` resources in this architecture and writes `project_id`. Google documents that as the project id (`my-project`). The resource `id` (`projects/{{project}}`) is the wrong value. The project resource's own project id stays text you type. An Azure or AWS argument named project is not treated as a Google project. An Azure network interface already written into a project field stays visible, and Update stays off until the field points at a project here. A name that is not on the board is left as written. Opening the editor does not change the expression.
+
+A field with no documented target lists no resources. It does not list every resource on the architecture, and it does not list every resource on the same cloud. A variable, and an expression already written, stay.
+
+A documented target is offered even when it is another Terraform provider. `azurerm_role_assignment.principal_id` is the object id of a user, group, or service principal. The reference control now includes an Active Directory user and group (`object_id`) and a virtual machine (`identity[0].principal_id`). A network interface is not a principal. A virtual machine's own arguments, including the admin username, do not take an Active Directory user. That username is text. The expression editor cannot store `identity[0].principal_id`, so the virtual machine stays on the reference control. The user and the group, whose attribute is the plain name `object_id`, appear in the editor.
+
+Arguments whose names do not name a resource stay free text. That includes location, region, and name, and identity stems such as `user_id`. `user_id` is not guessed as an Active Directory user, because that stem is an identity value. The user is offered only where the provider says the argument is an object id.
+
+That rule is the one path for every resource form, including a generated provider form and a module input. Module inputs were the exception: Choose a value listed every resource and every output. An input now uses the same name rule (`resource_group_name`, `project_id`, `vpc_id`). An input that does not name a resource lists no resources. Variables stay. A module output is offered on another field only when its name is the attribute that field reads, such as `vpc_id` or `principal_id`, not every output of the module. An association lists the documented type, including a type from another provider. A check walks every curated argument and every ready-module input. It is not a reading of every provider page. A new argument is covered when its name matches, or when its form sets the target type.
+
+The running Studio uses the built webview, so this shows after that bundle is rebuilt. No installer. Governance stays parked.
+
+## Governance policy studio and workflow studio, parked 31 December 2026
+
+Dale stopped this before any product code. The record is `docs/superpowers/specs/2026-12-31-governance-policy-studio-and-workflow-studio-design.md`. The grill was not answered. Two studios and one Governance editor are both still open. Do not build it until he reopens it. No installer. No webview rebuild.
+
+## Raise Terraform "Organise files" threshold to 40 mixed-domain blocks and persist "Not now" across restarts, 31 December 2026
+
+Antigravity, merged on Dale's word: `cloudforge-code` PR #209 (branch `fXrazor/review-terraform-file-organization`). No installer built.
+
+- **Root causes of premature 25-block warning & reappearances on restart:** `SPLIT_ADVICE_THRESHOLD` in `extensions/cloudforge/studio/src/projectFiles.ts` was `15` blocks (~150 lines of HCL), and clicking **Not now** in `extensions/cloudforge/studio/src/App.tsx` stored dismissals only in `window.localStorage` (whose random per-session `vscode-webview://<uuid-hash>` origin resets on every restart) keyed by `hostSnapshot.architectureId` (also minted fresh by `cloudforge-service` on every reconnect).
+- **Best-practices threshold & mixed-domain rule (`studio/src/projectFiles.ts`):** Raised `SPLIT_ADVICE_THRESHOLD` from `15` to **`40` blocks** (~400–480 lines of HCL, matching HashiCorp, Google Cloud, and AWS Terraform style guidance) and `SPLIT_READVICE_GROWTH` from `10` to **`20` blocks**, and gated auto-advice on mixed domains (`distinctTargets.size >= 2`), core orchestration staying in `main.tf` (`stayingCore >= 2`), or joining an existing purpose file so dedicated single-domain modules stay quiet. Manual **Export → Organise Terraform files…** remains available at any block count.
+- **Persistent dismissal (`src/canvas/protocol.ts`, `studio/src/webviewBridge.ts`, `studio/src/serviceAdapter.ts`, `studio/src/App.tsx`):** Added sanitized per-file `organiseDismissed` to `CanvasViewState` / `HostViewState` (`context.workspaceState`, saved under both `architectureId` and `name:${architectureName}`, preserved across `restoredViewState`), with immediate `viewState` flush (`flushViewStateNowRef.current = true`) on **Not now**.
+- **Checks:** Studio `tsc --noEmit` (0 errors), Extension `tsc -p extensions/cloudforge/tsconfig.json --noEmit` (0 errors), `node extensions/cloudforge/esbuild.webview.mts`, Studio `projectFiles.test.ts` + `serviceAdapter.test.ts` + `boardState.test.ts` (61/61 pass), Extension `canvasModel.test.ts` + `restoreCenter.test.ts` (38/38 pass). Not run: live desktop restart smoke or packaged Windows installer.
+
+## Studio header checks, 31 December 2026
+
+The floating Studio header keeps the revision, errors, inputs, and warnings on the bar with the architecture name. The name stays a short field and no longer stretches across the island. When the row is too narrow, those chips wrap onto the next line instead of drawing on top of the name, and the icon row drops under the title once it no longer fits. Below 1500px the resource list and the inspector are a little narrower. Below 1280px the panels sit lower so the second line does not cover them. Merged to main: `cloudforge-code` #208. The running Studio uses the built webview, so this shows after that bundle is rebuilt. No installer.
 
 ## Fix live canvas bridge (`answerLiveCanvas`, AG-UI, Vision, Turn-1 DB snapshot, Free filter, and in-place Undo), 30 December 2026
 

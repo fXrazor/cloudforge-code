@@ -261,6 +261,25 @@ test('only bounded provider region names survive the architecture view state bou
 	assert.equal(sanitizeViewState({ defaultRegions: { azure: 'x'.repeat(150) } }).defaultRegions, undefined);
 });
 
+test('organise files dismissals survive viewState sanitization and layout restores', async () => {
+	const { restoredViewState } = await import('../src/canvas/protocol.ts');
+	const state = sanitizeViewState({
+		organiseDismissed: {
+			'main.tf': 45,
+			'compute.tf': 52.9,
+			'../bad.tf': 50,
+			'.hidden.tf': 50,
+			'notes.md': 50,
+			'negative.tf': -1,
+			'huge.tf': 999_999,
+		},
+	});
+	assert.deepEqual(state.organiseDismissed, { 'main.tf': 45, 'compute.tf': 52 });
+	assert.equal(sanitizeViewState({ organiseDismissed: { '../bad.tf': 50 } }).organiseDismissed, undefined);
+	const restored = restoredViewState(state as unknown as Record<string, unknown>, { addresses: { a: 'azurerm_resource_group.rg' } });
+	assert.deepEqual(restored.organiseDismissed, { 'main.tf': 45, 'compute.tf': 52 });
+});
+
 test('pasted Terraform crosses the webview boundary only with a revision and a bounded size', () => {
 	const request = { type: 'addTerraform', requestId: '1234', sourceRevision: 'a'.repeat(64), text: 'resource "a" "b" {}' };
 	assert.deepEqual(parseWebviewMessage({ ...request, files: ['main.tf'] }), request);

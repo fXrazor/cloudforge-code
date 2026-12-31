@@ -964,6 +964,8 @@ export interface CanvasViewState {
 	readonly addresses?: Readonly<Record<string, string>>;
 	/** 'template' while the layout is still the one a template placed; the Studio may repair its containment once. */
 	readonly layoutOrigin?: 'template' | 'user';
+	/** Per-file block count at which the user dismissed the Organise files advisory for this architecture. */
+	readonly organiseDismissed?: Readonly<Record<string, number>>;
 }
 
 export interface CanvasResourceAppearance {
@@ -2281,6 +2283,19 @@ export function sanitizeViewState(value: unknown): CanvasViewState {
 	}
 
 	const board = sanitizeBoard(value.board);
+	const organiseDismissed: Record<string, number> = {};
+	if (isRecord(value.organiseDismissed)) {
+		let count = 0;
+		for (const [fileName, dismissedAt] of Object.entries(value.organiseDismissed)) {
+			if (count >= 64) {
+				break;
+			}
+			if (isValidTfFileName(fileName) && typeof dismissedAt === 'number' && Number.isFinite(dismissedAt) && dismissedAt >= 0 && dismissedAt <= 100_000) {
+				organiseDismissed[fileName] = Math.floor(dismissedAt);
+				count++;
+			}
+		}
+	}
 	return {
 		mode,
 		theme,
@@ -2305,6 +2320,7 @@ export function sanitizeViewState(value: unknown): CanvasViewState {
 		...(appearance ? { appearance } : {}),
 		...(addresses ? { addresses } : {}),
 		...(value.layoutOrigin === 'template' || value.layoutOrigin === 'user' ? { layoutOrigin: value.layoutOrigin } : {}),
+		...(Object.keys(organiseDismissed).length ? { organiseDismissed } : {}),
 	};
 }
 

@@ -133,7 +133,7 @@ import { buildChangeReviewSummary } from './changeReview.ts';
 import { autoSaveFeedback, beginAutoSave, canBeginAutoSave, createAutoSaveQueueState, enqueueAutoSave, isAutoSaveSuperseded, noteAutoSaveApplied, noteAutoSavePreviewReady, noteAutoSaveRevisionObserved, noteAutoSaveScopeChanged, noteAutoSaveSuperseded, noteAutoSaveFailed, noteAutoSaveReconnected, errorsFromEdit, findingKey, AUTO_SAVE_RETRIES, suspendAutoSavePreview, shouldBlockAutoSaveApply, type AutoSaveOutcome, type AutoSaveQueueState } from './autoSaveQueue.ts';
 import { evaluateArchitectureGuidance, evaluateResourceGuidance, type GuidanceAction } from './nextStepGuidance.ts';
 import type { IssueSeverityFilter } from './IssuesPanel.tsx';
-import { missingProjectFiles, newResourceFile, organiseBlocks, parseScaffoldInventory, splitAdvice, variableTerraformEdits, type ScaffoldInventory } from './projectFiles.ts';
+import { missingProjectFiles, newResourceFile, organiseBlocks, parseScaffoldInventory, shouldShowSplitAdvice, splitAdvice, variableTerraformEdits, type ScaffoldInventory } from './projectFiles.ts';
 import { CloudImportDialog, cloudListKey } from './CloudImportDialog.tsx';
 import type { CloudImportAnswer, CloudImportRequest, CloudInventory, CloudName } from '../../src/canvas/cloudInventory.ts';
 import { OrganiseFilesDialog } from './OrganiseFilesDialog.tsx';
@@ -202,6 +202,24 @@ function readWorkbenchTheme(isHosted: boolean): 'light' | 'dark' {
 
 /** Smallest right panel width: the Code, Issues, History and Deploy tabs fit on one row. */
 const INSPECTOR_MIN_WIDTH = 440;
+const LIBRARY_MIN_WIDTH = 346;
+/** Matches the narrower panels in styles.css, below 1500px. */
+const NARROW_STUDIO_QUERY = '(max-width: 1500px)';
+const NARROW_LIBRARY_MIN = 260;
+const NARROW_INSPECTOR_MIN = 340;
+
+function useNarrowStudio(): boolean {
+	return useSyncExternalStore(
+		onStoreChange => {
+			if (typeof window === 'undefined' || !window.matchMedia) { return () => {}; }
+			const query = window.matchMedia(NARROW_STUDIO_QUERY);
+			query.addEventListener('change', onStoreChange);
+			return () => query.removeEventListener('change', onStoreChange);
+		},
+		() => typeof window !== 'undefined' && !!window.matchMedia?.(NARROW_STUDIO_QUERY)?.matches,
+		() => false,
+	);
+}
 
 export function Studio() {
 	const hostBridge = useMemo(() => createHostBridge(), []);
@@ -263,6 +281,9 @@ export function Studio() {
   const shapesOnly = useRef(false);
  function openShapes() { setComponentsOpen(false); setPatternsOpen(false); if (!shapesOpen || !libraryOpen) { shapesOnly.current = !libraryOpen; } setDetailTab('form'); setOverview(true); setLibraryOpen(true); setShapesOpen(true); }
 	const [inspectorOpen, setInspectorOpen] = useState(false);
+	const narrowStudio = useNarrowStudio();
+	const libraryMin = narrowStudio ? NARROW_LIBRARY_MIN : LIBRARY_MIN_WIDTH;
+	const inspectorMin = narrowStudio ? NARROW_INSPECTOR_MIN : INSPECTOR_MIN_WIDTH;
 	const [libraryWidth, setLibraryWidth] = useState(346);
 	const [inspectorWidth, setInspectorWidth] = useState(INSPECTOR_MIN_WIDTH);
  const [detailTab, setDetailTab] = useState<'form' | 'code' | 'issues' | 'deploy' | 'history'>('form');
@@ -632,6 +653,7 @@ export function Studio() {
 	const recoveringRef = useRef(false);
 	const backupSentRef = useRef('');
 	const [adviceDismissed, setAdviceDismissed] = useState<Record<string, number>>(() => {
+		if (hostBridge.isHosted) { return {}; }
 		try { return JSON.parse(localStorage.getItem('cloudforge.organiseAdvice') ?? '{}') as Record<string, number>; } catch { return {}; }
 	});
 	const [saveAllPreview, setSaveAllPreview] = useState<HostSaveAllPreview | null>(null);
@@ -972,6 +994,7 @@ export function Studio() {
 						setDeploymentOpen(false);
 						setHostCloudRegions({});
 						setLibraryProvider(incoming.viewState?.libraryProvider);
+						setAdviceDismissed(incoming.viewState?.organiseDismissed ? { ...incoming.viewState.organiseDismissed } : {});
 						setSearch('');
 						setModuleProvider(undefined);
 						setSourceMeta({});
@@ -988,6 +1011,16 @@ export function Studio() {
 							setSaving(false);
 						}
 						if (liveEditBatch.current?.scopeKey === from) { liveEditBatch.current!.scopeKey = to; }
+						if (incoming.viewState?.organiseDismissed) {
+							const savedDismissed = incoming.viewState.organiseDismissed;
+							setAdviceDismissed(current => {
+								const merged: Record<string, number> = { ...savedDismissed, ...current };
+								for (const [file, seen] of Object.entries(savedDismissed)) {
+									merged[file] = Math.max(seen, current[file] ?? 0);
+								}
+								return merged;
+							});
+						}
 					}
 					hostArchitectureIdRef.current = incoming.graph.architectureId;
 					// Project from what the files said last time, not from the canvas: unsaved canvas edits
@@ -2018,6 +2051,7 @@ export function Studio() {
 					libraryOpen,
 					viewports: viewport.current,
 					graph: serialiseGraphPresentation(graphPresentation),
+					organiseDismissed: adviceDismissed,
 				}),
 			});
 		};
@@ -2031,7 +2065,7 @@ export function Studio() {
 		}
 		const timer = setTimeout(send, 350);
 		return () => clearTimeout(timer);
-	}, [hostBridge, hostSnapshot, architecture, mode, themeChoice, selectedId, workspaceOpen, inspectorOpen, libraryOpen, libraryProvider, graphPresentation]);
+	}, [hostBridge, hostSnapshot, architecture, mode, themeChoice, selectedId, workspaceOpen, inspectorOpen, libraryOpen, libraryProvider, graphPresentation, adviceDismissed]);
 
 	// Panning and zooming change nothing else, so they are saved on their own.
 	const canvasViewMoved = useCallback(() => {
@@ -2460,17 +2494,20 @@ export function Studio() {
 		|| liveProjection.status === 'stale'
 		? liveProjection.status
 		: undefined;
-	const adviceKey = hostSnapshot ? hostSnapshot.architectureId + ':' + (organiseAdvice?.fileName ?? '') : '';
-	// Dismissed advice returns once the file has grown by another ten blocks.
-	const showOrganiseAdvice = !!organiseAdvice && !organiseOpen && (adviceDismissed[adviceKey] === undefined || organiseAdvice.count >= adviceDismissed[adviceKey] + 10);
+	// Dismissed advice is stored per file on the architecture's workspaceState viewState (not webview
+	// localStorage or ephemeral architectureId, both of which reset on restart) and returns after 20 more blocks.
+	const showOrganiseAdvice = !organiseOpen && shouldShowSplitAdvice(organiseAdvice, adviceDismissed);
 	const dismissOrganiseAdvice = useCallback(() => {
 		if (!organiseAdvice) { return; }
+		flushViewStateNowRef.current = true;
 		setAdviceDismissed(current => {
-			const next = { ...current, [adviceKey]: organiseAdvice.count };
-			try { localStorage.setItem('cloudforge.organiseAdvice', JSON.stringify(next)); } catch { /* per-viewer convenience only */ }
+			const next = { ...current, [organiseAdvice.fileName]: organiseAdvice.count };
+			if (!hostBridge.isHosted) {
+				try { localStorage.setItem('cloudforge.organiseAdvice', JSON.stringify(next)); } catch { /* standalone preview only */ }
+			}
 			return next;
 		});
-	}, [organiseAdvice, adviceKey]);
+	}, [organiseAdvice, hostBridge.isHosted]);
 	const openOrganise = useCallback((fileName?: string) => {
 		setOrganiseImportFile(fileName);
 		setOrganisePreview(null);
@@ -3603,7 +3640,7 @@ export function Studio() {
 					onDesignAdd={(kind,caption,shape,icon) => {
 						const position = flow?.screenToFlowPosition({ x: innerWidth / 2, y: innerHeight / 2 });
 						if (position) { addItem(kind, position, caption, shape, icon); }
-					}} resizeHandle={<PaneResizeHandle side="library" width={libraryWidth} minimum={346} onCommit={setLibraryWidth} />} />
+					}} resizeHandle={<PaneResizeHandle side="library" width={libraryWidth} minimum={libraryMin} onCommit={setLibraryWidth} />} />
 				<div className="design-area">
 					<div className="canvas-shell">
 						{!libraryOpen && !centreShown && !presenting && !documentOpen && <div className="canvas-tools library-opener"><button type="button" aria-label="Open the left panel" title="Open the left panel" aria-controls="resource-library" aria-expanded={false} onClick={() => { setPatternsOpen(false); setLibraryOpen(true); }}><PanelLeft size={18} aria-hidden="true"/></button></div>}
@@ -3664,7 +3701,7 @@ export function Studio() {
 					</div>
 				</div>
 				<aside id="resource-inspector" className="inspector" aria-label="Resource inspector" hidden={!inspectorOpen || centreShown}>
-					<PaneResizeHandle side="inspector" width={resourceEditing ? detailsWidth : inspectorWidth} minimum={INSPECTOR_MIN_WIDTH} onCommit={resourceEditing ? setDetailsWidth : setInspectorWidth} />
+					<PaneResizeHandle side="inspector" width={resourceEditing ? detailsWidth : inspectorWidth} minimum={inspectorMin} onCommit={resourceEditing ? setDetailsWidth : setInspectorWidth} />
      <div className="inspector-switchbar" role="group" aria-label="Resource view">
       <button aria-label="Block view" title="Block view" aria-pressed={detailTab === 'form'} onClick={() => { setDetailTab('form'); if (!selected && inspectorCategory === 'resources') { setOverview(true); } }}><ListTree size={16}/></button>
       <button aria-label="Code view" title="Code view" aria-pressed={detailTab === 'code'} onClick={() => { setDetailTab('code'); if (inspectorCategory === 'resources') { setOverview(false); } }}><Code2 size={16}/></button>
