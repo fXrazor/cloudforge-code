@@ -1,5 +1,9 @@
 # CloudForge Code OSS handoff
 
+## A Terraform rename follows into field references, 31 December 2026
+
+Renaming a resource's Terraform name updates the outputs that read it and the field expressions, count, and for_each on other resources that write the old address. A longer name is left as written. Two renames in the same edit do not chain. The local Brainboard design notes describe that propagation from the resource configuration panel. Typed references that store a resource id already followed the new name. Expressions stored as text did not. Governance stays parked. The running Studio uses the built webview, so this shows after that bundle is rebuilt. No installer.
+
 ## Governance policy studio and workflow studio, parked 31 December 2026
 
 Dale stopped this before any product code. The record is `docs/superpowers/specs/2026-12-31-governance-policy-studio-and-workflow-studio-design.md`. The grill was not answered. Two studios and one Governance editor are both still open. Do not build it until he reopens it. No installer. No webview rebuild.

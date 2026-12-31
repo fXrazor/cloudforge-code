@@ -47,6 +47,43 @@ export function useNameReference(resource: Resource, field: string): Resource {
 	return { ...resource, settings, ...(terraformExtras ? { terraformExtras } : {}), ...(resourceRefs ? { resourceRefs } : {}) };
 }
 
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Replaces Terraform addresses in one pass. A name that becomes another's old name is not
+ * replaced again, and `type.name` does not match `type.name_2` or `type.namex`.
+ */
+export function replaceResourceAddresses(text: string, renames: ReadonlyMap<string, string>): string {
+	if (!renames.size || !text) { return text; }
+	const addresses = [...renames.keys()].sort((a, b) => b.length - a.length);
+	const pattern = new RegExp('(^|[^\\w.-])(' + addresses.map(escapeRegExp).join('|') + ')(?=[.[\\s,)\\]}]|$)', 'g');
+	return text.replace(pattern, (_match, lead: string, address: string) => lead + renames.get(address));
+}
+
+/** The resource with every written address of a renamed block reading the new address; the same object when it has none. */
+export function repointResourceAddresses(resource: Resource, renames: ReadonlyMap<string, string>): Resource {
+	if (!renames.size) { return resource; }
+	let changed = false;
+	const swap = (text: string): string => {
+		const next = replaceResourceAddresses(text, renames);
+		changed ||= next !== text;
+		return next;
+	};
+	const record = (values: Record<string, string>) => Object.fromEntries(Object.entries(values).map(([name, value]) => [name, swap(value)]));
+	const blocks = (items: ResourceBlock[]): ResourceBlock[] => items.map(block => ({ ...block, values: record(block.values), blocks: blocks(block.blocks) }));
+	const deep = (value: Value): Value => isExpr(value) ? { ...value, $expr: swap(value.$expr) } : isRef(value) ? value : Array.isArray(value) ? value.map(deep)
+		: value !== null && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([name, item]) => [name, deep(item as Value)])) as Value : value;
+	const extras = (body: TerraformExtraBody): TerraformExtraBody => ({ attrs: Object.fromEntries(Object.entries(body.attrs).map(([name, value]) => [name, deep(value)])), blocks: body.blocks.map(block => ({ ...block, body: extras(block.body) })) });
+	const meta = resource.meta;
+	const nextMeta = meta ? { ...meta, ...(meta.count !== undefined ? { count: swap(meta.count) } : {}), ...(meta.forEach !== undefined ? { forEach: swap(meta.forEach) } : {}) } : meta;
+	const region = swap(resource.region);
+	const settings = record(resource.settings);
+	const nextBlocks = blocks(resource.blocks);
+	const terraformExtras = resource.terraformExtras ? extras(resource.terraformExtras) : undefined;
+	if (!changed) { return resource; }
+	return { ...resource, region, settings, blocks: nextBlocks, ...(terraformExtras ? { terraformExtras } : {}), ...(nextMeta ? { meta: nextMeta } : {}) };
+}
+
 /** The resource with every written `var.<from>` reading `var.<to>`; the same object when it has none. */
 export function repointVariable(resource: Resource, from: string, to: string): Resource {
 	const pattern = new RegExp('\\bvar\\.' + from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![A-Za-z0-9_-])', 'g');

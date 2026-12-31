@@ -18,6 +18,7 @@ import { getDataDef, getDef } from './cloudlab-core/catalog/index.ts';
 import { liveSchemaOutputs, type LiveSchemaMap } from './liveSchema.ts';
 import { isSensitiveProperty } from './variables.ts';
 import { parseHcl } from './cloudlab-core/hcl.ts';
+import { replaceResourceAddresses, repointResourceAddresses } from './referenceRepairs.ts';
 
 export const OUTPUT_NAME = /^[A-Za-z_][A-Za-z0-9_-]{0,127}$/;
 const DEFAULT_FILE = 'outputs.tf';
@@ -224,27 +225,40 @@ export function outputExpressionIssue(text: string): string | undefined {
 }
 
 /**
- * Outputs whose resource address changed (a Terraform name edit) follow it, and an output that
- * read only a deleted resource's attribute goes with it. Anything else stays as written and the
- * checks flag it.
+ * A Terraform name edit follows into outputs and into every field, count, and for_each that
+ * writes the old address. An output that read only a deleted resource's attribute goes with it.
+ * Anything else stays as written and the checks flag it. Two renames in one edit do not chain.
  */
 export function followResourceChanges(before: Architecture, after: Architecture): Architecture {
-	if (!after.outputs?.length || before.resources === after.resources) { return after; }
+	if (before.resources === after.resources) { return after; }
 	const afterById = new Map(after.resources.map(resource => [resource.id, resource]));
+	const renames = new Map<string, string>();
 	let outputs = after.outputs;
 	for (const resource of before.resources) {
 		const next = afterById.get(resource.id);
-		const from = resourceIdentity(resource);
 		if (!next) {
-			outputs = outputs.filter(output => directAttribute(output, resource) === undefined);
+			if (outputs?.some(output => directAttribute(output, resource) !== undefined)) {
+				outputs = outputs.filter(output => directAttribute(output, resource) === undefined);
+			}
 			continue;
 		}
+		const from = resourceIdentity(resource);
 		const to = resourceIdentity(next);
-		if (from === to) { continue; }
-		const pattern = addressPattern(from);
-		outputs = outputs.map(output => pattern.test(output.value) ? { ...output, value: output.value.replace(addressPattern(from, 'g'), (_match, lead: string) => lead + to) } : output);
+		if (from !== to) { renames.set(from, to); }
 	}
-	return outputs === after.outputs ? after : { ...after, outputs };
+	if (outputs?.length && renames.size) {
+		const rewritten = outputs.map(output => {
+			const value = replaceResourceAddresses(output.value, renames);
+			return value === output.value ? output : { ...output, value };
+		});
+		if (rewritten.some((output, index) => output !== outputs![index])) { outputs = rewritten; }
+	}
+	let resources = after.resources;
+	if (renames.size) {
+		const rewritten = after.resources.map(resource => repointResourceAddresses(resource, renames));
+		if (rewritten.some((resource, index) => resource !== after.resources[index])) { resources = rewritten; }
+	}
+	return outputs === after.outputs && resources === after.resources ? after : { ...after, ...(outputs !== after.outputs ? { outputs } : {}), resources };
 }
 
 export interface OutputFinding {
