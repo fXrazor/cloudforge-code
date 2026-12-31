@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { affectedResources, inputDecision, inputAccess, inputPatch, validInput } from './localInputs.ts';
+import { affectedResources, formatUse, reviewUses, inputDecision, inputAccess, inputPatch, validInput } from './localInputs.ts';
 import type { Resource } from './model.ts';
 import type { HostModuleInspection } from './webviewBridge.ts';
 import type { FileResourceValues } from './resourceValues.ts';
@@ -88,4 +88,45 @@ test('nested callers preserve protected members and only accept known structural
 	assert.equal(inputAccess(resource, local, 'parent', values({ tier: 'private' }), tags), undefined);
 	assert.ok(inputAccess(resource, local, 'parent', values({ password: 'hidden' }), tags));
 	assert.ok(inputAccess(resource, local, 'parent', values({ tier: null }), tags));
+});
+
+test('an alias into a list resolves the exact input while removal of a referenced entry is blocked', () => {
+	const list = { ...field, typeExpr: 'object({ nics = list(object({ subnet = string })) })' };
+	const alias = { ...binding, mode: 'alias' as const, inputPath: ['nics', 1, 'subnet'] };
+	const local = { ...inspection, variables: [list], directBindings: [alias] };
+	assert.equal(inputAccess(resource, local, 'parent', caller, list), undefined);
+	assert.equal(formatUse(alias), 'subnet.nics[1].subnet via local → ip_configuration.subnet_id');
+	const value = { json: JSON.stringify({ nics: [{ subnet: 'one' }, { subnet: 'two' }] }) };
+	assert.equal(inputDecision(list, [alias], value).commit, true);
+	assert.ok(inputDecision(list, [alias], { json: '{"nics":[]}' }, true).error);
+	assert.ok(inputDecision(list, [{ ...alias, inputPath: ['nics', '1'] }], value, true).error);
+	assert.ok(inputDecision({ ...list, typeExpr: 'object({ nics = set(string) })' }, [alias], value).error);
+});
+
+test('calculated lookups and transformations never grant editing but participate in shared review', () => {
+	for (const mode of ['lookup', 'expression'] as const) {
+		const use = { ...binding, mode, address: 'example.second' };
+		assert.ok(access({ directBindings: [use] }));
+		assert.equal(inputDecision(field, [use], 'new', true).commit, false);
+		assert.equal(inputDecision(field, [binding, use], 'new').commit, false);
+		assert.equal(inputDecision(field, [binding, use], 'new', true).commit, true);
+		assert.match(formatUse(use), /read-only/);
+	}
+});
+
+test('review follows child dependencies once, stops at cycles and excludes unrelated resources', () => {
+	const nodes = ['nic', 'server', 'disk', 'unrelated'].map(name => ({
+		name, id: name, kind: 'resource', label: name, hasSource: true, resourceType: name === 'nic' ? 'azurerm_network_interface' : 'example',
+	}));
+	const edges = [
+		{ fromId: 'nic', toId: 'server', kind: 'reference' },
+		{ fromId: 'server', toId: 'disk', kind: 'explicit' },
+		{ fromId: 'disk', toId: 'server', kind: 'reference' },
+		{ fromId: 'unrelated', toId: 'nic', kind: 'reference' },
+	];
+	const uses = reviewUses({ ...inspection, graph: { ...graph, nodes, edges } }, field.name);
+	assert.deepEqual(affectedResources(uses), [binding.address, 'example.disk', 'example.server']);
+	assert.equal(inputDecision(field, uses, 'new').commit, false);
+	assert.equal(inputDecision(field, uses, 'new', true).commit, true);
+	assert.equal(inputDecision(field, uses.slice(1), 'new', true).commit, false);
 });

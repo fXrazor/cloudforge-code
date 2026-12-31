@@ -41,15 +41,17 @@ export function moduleShape(type: string | undefined): LiteralShape | undefined 
 	return index === tokens.length ? shape : undefined;
 }
 
-export function memberShape(shape: LiteralShape, path: readonly string[] = []) {
+export function memberShape(shape: LiteralShape, path: readonly (string | number)[] = []) {
 	let current: LiteralShape | undefined = shape;
 	for (const key of path) {
-		current = current?.kind === 'map' && safeKey(key) ? current.element : current?.members?.[key]?.shape;
+		current = typeof key === 'number'
+			? current?.kind === 'list' && Number.isInteger(key) && key >= 0 && key <= 65535 ? current.element : undefined
+			: current?.kind === 'map' && safeKey(key) ? current.element : current?.members?.[key]?.shape;
 	}
 	return current;
 }
 
-export function nestedIssue(text: string, shape: LiteralShape): string | undefined {
+export function nestedIssue(text: string, shape: LiteralShape, paths: readonly (readonly (string | number)[])[] = []): string | undefined {
 	if (text.length > 65536) { return 'Edit this large value in Terraform.'; }
 	let value: unknown;
 	try { value = JSON.parse(text); } catch { return 'Finish the JSON before applying.'; }
@@ -61,5 +63,17 @@ export function nestedIssue(text: string, shape: LiteralShape): string | undefin
 		return true;
 	}
 	if (!safe(value, 0)) { return 'Use Terraform for protected keys, nulls or values outside the supported range.'; }
-	return literalIssue(value, shape);
+	const error = literalIssue(value, shape);
+	if (error) { return error; }
+	for (const path of paths) {
+		let current = value;
+		for (const part of path) {
+			if (typeof part === 'number' && (!Array.isArray(current) || part >= current.length)) {
+				return 'This module uses list entry ' + (part + 1) + '. Keep that entry before applying.';
+			}
+			current = current && typeof current === 'object' && Object.hasOwn(current, part)
+				? (current as Record<string, unknown>)[part] : undefined;
+		}
+	}
+	return undefined;
 }

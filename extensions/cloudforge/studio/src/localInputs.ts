@@ -30,7 +30,8 @@ export function inputAccess(resource: Resource, inspection: HostModuleInspection
 	const shape = moduleShape(field.typeExpr);
 	if (!shape) { return 'Edit this type in Terraform.'; }
 	const uses = inspection.directBindings.filter(item => item.input === field.name);
-	if (!uses.length) { return 'No verified direct field mapping.'; }
+	if (!uses.length) { return 'No verified field mapping.'; }
+	if (!uses.some(reversible)) { return 'The child computes this value. Edit the caller in Terraform.'; }
 	if (uses.some(use => use.path.split('.').some(part => isSensitiveProperty(part)))) { return 'Protected child field.'; }
 	if (uses.some(use => !memberShape(shape, use.inputPath))) { return 'Unknown input member. Edit in Terraform.'; }
 	const existing = caller.attributes[field.name];
@@ -69,7 +70,50 @@ export function inputPatch(resource: Resource, name: string, value: LocalValue |
 	};
 }
 
-type Uses = NonNullable<HostModuleInspection['directBindings']>;
+type Binding = NonNullable<HostModuleInspection['directBindings']>[number];
+export type InputUse = Omit<Binding, 'mode'> & { mode?: Binding['mode'] | 'downstream' };
+type Uses = readonly InputUse[];
+
+export function reversible(use: InputUse) {
+	return use.mode === undefined || use.mode === 'alias';
+}
+
+export function formatUse(use: InputUse) {
+	if (use.mode === 'downstream') { return 'Depends on an affected resource'; }
+	if (use.mode === 'lookup') { return use.path + ' (calculated lookup, read-only)'; }
+	if (use.mode === 'expression') { return use.path + ' (derived expression, read-only)'; }
+	const suffix = use.inputPath?.map(part => typeof part === 'number' ? '[' + part + ']' : '.' + part).join('') ?? '';
+	return use.input + suffix + (use.mode === 'alias' ? ' via local' : '') + ' → ' + use.path;
+}
+
+/** The host normalises child edges into provider-to-consumer order. Follow
+ * references through intermediate nodes, without treating them as writable. */
+export function reviewUses(inspection: HostModuleInspection, input: string): InputUse[] {
+	const uses: InputUse[] = inspection.directBindings?.filter(item => item.input === input) ?? [];
+	const graph = inspection.graph;
+	if (!graph || !uses.length) { return uses; }
+	const addresses = new Set(uses.map(use => use.address));
+	const edges = new Map<string, string[]>();
+	for (const edge of graph.edges) {
+		if (!['reference', 'explicit'].includes(edge.kind.toLowerCase())) { continue; }
+		const list = edges.get(edge.fromId) ?? [];
+		list.push(edge.toId);
+		edges.set(edge.fromId, list);
+	}
+	const visited = new Set(graph.nodes.filter(node => node.kind === 'resource' && addresses.has(node.resourceType + '.' + node.name)).map(node => node.id));
+	for (const id of visited) {
+		for (const target of edges.get(id) ?? []) { visited.add(target); }
+	}
+	for (const node of graph.nodes) {
+		if (node.kind !== 'resource' || !visited.has(node.id)) { continue; }
+		const address = node.resourceType + '.' + node.name;
+		if (!addresses.has(address)) {
+			uses.push({ input, address, mode: 'downstream', path: '' });
+			addresses.add(address);
+		}
+	}
+	return uses;
+}
 
 export function affectedResources(uses: Uses) {
 	return [...new Set(uses.map(use => use.address))].sort();
@@ -78,7 +122,7 @@ export function affectedResources(uses: Uses) {
 /** A staged edit is deliberately outside the architecture, autosave and Undo history. */
 export function inputDecision(field: HostModuleVariable, uses: Uses, next: LocalValue | undefined, approved = false) {
 	const shape = moduleShape(field.typeExpr);
-	if (!shape || field.sensitive || !validInput(field.name) || !uses.length || uses.some(use => use.input !== field.name || !memberShape(shape, use.inputPath))) { return { error: 'Refresh the inspection.', commit: false }; }
-	const issue = next && typeof next === 'object' && 'json' in next ? nestedIssue(next.json, shape) : undefined;
+	if (!shape || field.sensitive || !validInput(field.name) || !uses.some(reversible) || uses.some(use => use.input !== field.name || !memberShape(shape, use.inputPath))) { return { error: 'Refresh the inspection.', commit: false }; }
+	const issue = next && typeof next === 'object' && 'json' in next ? nestedIssue(next.json, shape, uses.map(use => use.inputPath ?? [])) : undefined;
 	return { error: issue, commit: !issue && (approved || affectedResources(uses).length === 1) };
 }

@@ -7,7 +7,7 @@ import { getDef, type AttrDef } from './cloudlab-core/catalog/index.ts';
 import { SchemaField } from './SchemaField.tsx';
 import { eligibleReferenceTargets } from './fieldBindings.ts';
 import { moduleShape, memberShape } from './moduleShape.ts';
-import { affectedResources, inputDecision, inputAccess, inputPatch, localKey, type LocalValue } from './localInputs.ts';
+import { affectedResources, formatUse, reviewUses, reversible, type InputUse, inputDecision, inputAccess, inputPatch, localKey, type LocalValue } from './localInputs.ts';
 
 interface Props {
 	resource: Resource; architecture: Architecture; dispatch: Dispatch<Action>; inspection: HostModuleInspection;
@@ -19,12 +19,12 @@ export function LocalModuleFields(props: Props) {
 	if (inspection.status !== 'local') { return <p className="field-help">External source. Input details are unavailable offline.</p>; }
 	const fields = [...inspection.variables].sort((a, b) => Number(b.required) - Number(a.required));
 	return <>
-		<p className="field-help">Changes affect the module call only. Child source is read-only. Direct uses shown here may not include every dependency.</p>
+		<p className="field-help">Changes affect the module call only. Child source is read-only. Known uses include downstream dependencies. Terraform may find others at plan time.</p>
 		{fields.map(field => {
 			const name = field.name;
-			const uses = inspection.directBindings?.filter(item => item.input === name) ?? [];
+			const uses = reviewUses(inspection, name);
 			const reason = inputAccess(resource, inspection, revision, caller, field);
-			const usage = uses.length > 0 && <small className="field-help">Used by {uses.map(item => item.address + '.' + item.path).join(', ')}</small>;
+			const usage = uses.length > 0 && <small className="field-help">Used by {uses.map(item => item.address + ' · ' + formatUse(item)).join(', ')}</small>;
 			if (reason) {
 				return <div key={name}><strong>{name}</strong> <small>{field.sensitive ? 'Sensitive' : moduleShape(field.typeExpr)?.kind}</small>
 					<p className="field-help">{reason}</p>{usage}</div>;
@@ -36,14 +36,12 @@ export function LocalModuleFields(props: Props) {
 
 function Input({ resource, architecture, dispatch, inspection, caller, onManageVariables, liveSchemas, field, uses }: Props & {
 	field: HostModuleInspection['variables'][number];
-	uses: NonNullable<HostModuleInspection['directBindings']>;
+	uses: readonly InputUse[];
 }) {
 	const [pending, stage] = useState<{ value?: LocalValue; base: Resource }>();
 	const name = field.name;
 	const shape = moduleShape(field.typeExpr)!;
 	const targets = affectedResources(uses);
-	const describe = (use: typeof uses[number]) => use.inputPath
-		? [name, ...use.inputPath].join('.') + ' → ' + use.path : use.path;
 	const structured = !['string', 'bool'].includes(shape.kind);
 	let native: AttrDef | undefined;
 	for (const first of uses) {
@@ -54,11 +52,12 @@ function Input({ resource, architecture, dispatch, inspection, caller, onManageV
 			if (child?.sensitive || child?.readOnly) { return <p>{name} · Protected child field</p>; }
 			attrs = child?.children;
 		}
+		if (!reversible(first)) { continue; }
 		const member = memberShape(shape, first.inputPath)!;
 		if (child && ['bool', 'string', 'number'].includes(member.kind) && child.type !== member.kind) {
 			return <p>{name} · Incompatible child field</p>;
 		}
-		if (!structured && uses.length === 1) { native = child; }
+		if (!structured && uses.filter(reversible).length === 1) { native = child; }
 	}
 	const definition: AttrDef = {
 		...native, name,
@@ -98,10 +97,10 @@ function Input({ resource, architecture, dispatch, inspection, caller, onManageV
 				candidates: eligibleReferenceTargets(architecture, resource, definition, liveSchemas),
 				onSelect: refs => save(refs?.[0]) }}/>
 		{targets.length > 1 ? <div className="module-inspect-group">
-			<strong>Shared by {targets.length} resources</strong>
+			<strong>May affect {targets.length} resources</strong>
 			<ul>{targets.map(address => <li key={address}><code>{address}</code>
-				<small>{uses.filter(use => use.address === address).map(describe).join(', ')}</small></li>)}</ul>
-		</div> : <small className="field-help">Used by {uses.map(use => use.address + ' · ' + describe(use)).join(', ')}</small>}
+				<small>{uses.filter(use => use.address === address).map(formatUse).join(', ')}</small></li>)}</ul>
+		</div> : <small className="field-help">Used by {uses.map(use => use.address + ' · ' + formatUse(use)).join(', ')}</small>}
 		{pending ? <>
 			<p role="status" className="field-help">{issue ?? (pending.value === undefined ? 'Reset to the saved value or module default?' : 'Pending change. Review before applying.')}</p>
 			<div className="module-actions">
