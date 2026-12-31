@@ -4,12 +4,15 @@
  *--------------------------------------------------------------------------------------------*/
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHistory, historyReducer } from './model.ts';
+import { createHistory, historyReducer, type Architecture, type Resource } from './model.ts';
 import { sampleArchitecture } from './fixture.ts';
 import { applyTerraformDraft, terraformCode } from './terraformProjection.ts';
 import { inheritedDependencies } from './resourceHierarchy.ts';
 import { architectureDiagnostics } from './diagnostics.ts';
-import { eligibleReferenceTargets, fieldDefinition, fieldExpression, resourceRefBindingIssue } from './fieldBindings.ts';
+import { eligibleReferenceTargets, expressionResourceChoices, fieldDefinition, fieldExpression, resourceRefBindingIssue } from './fieldBindings.ts';
+import { expressionChoiceError, foreignReferenceWarning } from './referenceChoices.ts';
+import { parseStructuredExpression } from './structuredExpression.ts';
+import { withInferredReferenceTypes } from './referenceInference.ts';
 import { selectionFragment } from './canvasOperations.ts';
 
 test('VM network_interface_ids binds to compatible NIC ID, projects HCL, derives dependency edge, round-trips sibling edits, and undoes atomically', () => {
@@ -185,4 +188,35 @@ test('a NIC attached to one VM is shown as in use and cannot be attached to a se
 	// Non-exclusive references (many VMs in one subnet) are unaffected.
 	const subnetDef = fieldDefinition(other, { kind: 'setting', name: 'subnet_id' });
 	for (const candidate of eligibleReferenceTargets(history.present, other, subnetDef)) { assert.equal(candidate.inUseBy, undefined); }
+});
+
+function boardResource(id: string, provider: 'azure' | 'aws' | 'gcp', type: string, name: string, label: string, kind: Resource['kind'] = 'generic'): Resource {
+	return { id, kind, provider, name, region: 'europe-west2', settings: {}, blocks: [], positions: { visual: { x: 0, y: 0 }, technical: { x: 0, y: 0 } }, catalogue: { type, label, service: '', category: '', icon: '', fields: [] } } as unknown as Resource;
+}
+
+test('a Google project field lists only projects in this architecture', () => {
+	const connection = boardResource('conn', 'gcp', 'google_database_migration_service_connection_profile', 'database_migration_service_connection', 'Database migration connection');
+	const project = boardResource('proj', 'gcp', 'google_project', 'new-group-83', 'Project');
+	const nic = boardResource('nic', 'azure', 'azurerm_network_interface', 'nic-cloudforge-vm', 'Network interface');
+	const key = boardResource('key', 'aws', 'aws_kms_key', 'lake', 'KMS key');
+	const vm = boardResource('vm', 'gcp', 'google_compute_instance', 'compute_instance_1176', 'Compute instance');
+	const wrapped = boardResource('mod', 'gcp', 'google_project', 'wrapped', 'Project', 'module');
+	const architecture = { resources: [connection, project, nic, key, vm, wrapped] } as unknown as Architecture;
+	const definition = withInferredReferenceTypes('google_database_migration_service_connection_profile', { name: 'project', type: 'string', description: '' });
+	const limit = expressionResourceChoices(architecture, connection, definition);
+	assert.deepEqual(limit.choices.map(choice => choice.resource.id), ['proj']);
+	assert.equal(limit.choices[0]?.attribute, 'project_id');
+	assert.equal(limit.lockedAttribute, 'project_id');
+	assert.equal(limit.label, 'Project');
+	assert.equal(limit.constrained, true);
+	const nicExpression = 'azurerm_network_interface.nic-cloudforge-vm.project_id';
+	assert.equal(expressionChoiceError(architecture, connection, parseStructuredExpression(nicExpression), definition), 'Choose a Project from this architecture.');
+	assert.match(foreignReferenceWarning(architecture, connection, nicExpression, definition) ?? '', /nic-cloudforge-vm is a Network interface on another cloud\. This field takes a Project from this architecture\./);
+	assert.equal(expressionChoiceError(architecture, connection, parseStructuredExpression('google_project.not_on_the_board.project_id'), definition), undefined);
+	assert.equal(foreignReferenceWarning(architecture, connection, 'google_project.not_on_the_board.project_id', definition), undefined);
+	const open = expressionResourceChoices(architecture, connection, { name: 'display_name', type: 'string', description: '' });
+	assert.equal(open.constrained, false);
+	assert.equal(open.lockedAttribute, undefined);
+	assert.deepEqual(open.choices.map(choice => choice.resource.id), ['proj', 'vm']);
+	assert.equal(expressionChoiceError(architecture, connection, parseStructuredExpression(nicExpression), { name: 'display_name', type: 'string', description: '' }), 'Choose a resource from this architecture.');
 });

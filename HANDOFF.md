@@ -1,5 +1,11 @@
 # CloudForge Code OSS handoff
 
+## Project references and where secrets live, 31 December 2026
+
+A Google **Project** field lists only `google_project` resources in that architecture, and the attribute is `project_id`. Another cloud is not in that list. A field with no known target type still stays on the same cloud. The walk of arguments that are still free is `docs/superpowers/specs/2026-12-31-resource-reference-constraints-and-secret-portability.md`.
+
+Secrets stay on this Windows user. **Variables** → **Forget secret** removes a sealed value. **Cloud Accounts** → **Project Secrets** removes a DPAPI secret. Account keys are deleted on that account. Git does not receive the values. **File → Save Project as Protected Package** can carry saved secrets to another PC. The running Studio uses the built webview, so this shows after that bundle is rebuilt. No installer.
+
 ## Governance policy studio and workflow studio, parked 31 December 2026
 
 Dale stopped this before any product code. The record is `docs/superpowers/specs/2026-12-31-governance-policy-studio-and-workflow-studio-design.md`. The grill was not answered. Two studios and one Governance editor are both still open. Do not build it until he reopens it. No installer. No webview rebuild.

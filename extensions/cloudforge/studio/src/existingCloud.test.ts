@@ -74,3 +74,17 @@ test('a role assignment offers identities as the principal and asks which resour
 	assert.ok(scopes.length > 1);
 	assert.ok(scopes.some(kind => kind.terraformType === 'azurerm_key_vault') && scopes.every(kind => kind.attribute === 'id'));
 });
+
+test('a Google project argument points at google_project.project_id, and other clouds do not', () => {
+	const project = withInferredReferenceTypes('google_database_migration_service_connection_profile', { name: 'project', type: 'string', description: '' });
+	assert.deepEqual(project?.refTypes, ['google_project']);
+	assert.equal(project?.refAttr, 'project_id');
+	assert.equal(project?.refInferred, true);
+	const id = withInferredReferenceTypes('google_compute_network', { name: 'project_id', type: 'string', description: '' });
+	assert.deepEqual(id?.refTypes, ['google_project']);
+	assert.equal(id?.refAttr, 'project_id');
+	const azure = withInferredReferenceTypes('azurerm_resource_group', { name: 'project', type: 'string', description: '' });
+	assert.equal(azure?.refTypes, undefined);
+	const named = withInferredReferenceTypes('google_compute_network', { name: 'project', type: 'string', description: '', refTypes: ['google_project'] });
+	assert.equal(named?.refAttr, undefined);
+});
