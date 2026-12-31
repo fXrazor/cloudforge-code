@@ -52,6 +52,11 @@ export function withInferredReferenceTypes(resourceType: string, definition: Att
 	const listed = known[resourceType]?.[definition.name];
 	if (listed && definition.type === 'string') { return { ...definition, refTypes: [listed[0]], refAttr: listed[1], refInferred: true }; }
 	const prefix = resourceType.slice(0, resourceType.indexOf('_'));
+	// Google's project argument takes the project id (`my-project`), which google_project exports as project_id. Its id is `projects/{{project}}` and is the wrong value. The project's own project_id is the id being created.
+	if (prefix === 'google' && definition.type === 'string' && (definition.name === 'project' || definition.name === 'project_id')) {
+		if (resourceType === 'google_project') { return definition; }
+		return { ...definition, refTypes: ['google_project'], refAttr: 'project_id', refInferred: true };
+	}
 	// AzureRM also points at a parent by its name (`resource_group_name`, `virtual_network_name`).
 	const match = /^([a-z][a-z0-9_]*?)_(ids?|name)$/.exec(definition.name);
 	if (!prefix || !match || ignored.has(match[1])) { return definition; }

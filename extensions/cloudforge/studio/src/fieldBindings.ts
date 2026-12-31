@@ -198,7 +198,7 @@ export function eligibleReferenceTargets(architecture: Architecture, resource: R
 	let cyclic: ReadonlySet<string> | undefined;
 	const candidates: ResourceRefCandidate[] = architecture.resources
 		.filter(candidate => {
-			if (candidate.id === resource.id || candidate.kind === 'module' || candidate.provider !== resource.provider) { return false; }
+			if (candidate.id === resource.id || candidate.kind === 'module') { return false; }
 			const candidateType = resourceDefinition(candidate).type;
 			if (!definition.refTypes?.includes(candidateType)) { return false; }
 			const pinned = liveSchemas?.[schemaKey(candidateType,candidate.blockKind)];
@@ -233,7 +233,8 @@ export function eligibleReferenceTargets(architecture: Architecture, resource: R
  * lists no exports). A reference inferred from a `*_name` argument reads the target's `name`.
  */
 function referenceableAttribute(type: string, attribute: string, definition: AttrDef, liveSchemas?: LiveSchemaMap): boolean {
-	if (attribute === 'id' || (definition.refInferred && attribute === 'name')) { return true; }
+	// refAttr is the attribute the provider documents for this argument, including one a short exported list omits.
+	if (attribute === 'id' || attribute === definition.refAttr || (definition.refInferred && attribute === 'name')) { return true; }
 	return (getDef(type)?.exported ?? []).includes(attribute) || liveSchemaOutputs(liveSchemas?.[type]).includes(attribute);
 }
 
@@ -289,7 +290,7 @@ export function resourceRefBindingIssue(binding: ResourceRefBinding | undefined,
 			if (!moduleOutputs(target).some(output => output.name === entry.attribute && !output.sensitive)) { return 'This module does not export that value.'; }
 			continue;
 		}
-		if (!definition.refTypes?.includes(targetType) || target.provider !== resource.provider) {
+		if (!definition.refTypes?.includes(targetType)) {
 			return 'The referenced resource type does not match this field.';
 		}
 		const mapping = identityPort(resourceDefinition(resource).type,definition.name);
