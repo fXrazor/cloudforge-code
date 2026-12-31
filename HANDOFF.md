@@ -1,5 +1,14 @@
 # CloudForge Code OSS handoff
 
+## Raise Terraform "Organise files" threshold to 40 mixed-domain blocks and persist "Not now" across restarts, 31 December 2026
+
+Antigravity, merged on Dale's word: `cloudforge-code` PR #209 (branch `fXrazor/review-terraform-file-organization`). No installer built.
+
+- **Root causes of premature 25-block warning & reappearances on restart:** `SPLIT_ADVICE_THRESHOLD` in `extensions/cloudforge/studio/src/projectFiles.ts` was `15` blocks (~150 lines of HCL), and clicking **Not now** in `extensions/cloudforge/studio/src/App.tsx` stored dismissals only in `window.localStorage` (whose random per-session `vscode-webview://<uuid-hash>` origin resets on every restart) keyed by `hostSnapshot.architectureId` (also minted fresh by `cloudforge-service` on every reconnect).
+- **Best-practices threshold & mixed-domain rule (`studio/src/projectFiles.ts`):** Raised `SPLIT_ADVICE_THRESHOLD` from `15` to **`40` blocks** (~400–480 lines of HCL, matching HashiCorp, Google Cloud, and AWS Terraform style guidance) and `SPLIT_READVICE_GROWTH` from `10` to **`20` blocks**, and gated auto-advice on mixed domains (`distinctTargets.size >= 2`), core orchestration staying in `main.tf` (`stayingCore >= 2`), or joining an existing purpose file so dedicated single-domain modules stay quiet. Manual **Export → Organise Terraform files…** remains available at any block count.
+- **Persistent dismissal (`src/canvas/protocol.ts`, `studio/src/webviewBridge.ts`, `studio/src/serviceAdapter.ts`, `studio/src/App.tsx`):** Added sanitized per-file `organiseDismissed` to `CanvasViewState` / `HostViewState` (`context.workspaceState`, saved under both `architectureId` and `name:${architectureName}`, preserved across `restoredViewState`), with immediate `viewState` flush (`flushViewStateNowRef.current = true`) on **Not now**.
+- **Checks:** Studio `tsc --noEmit` (0 errors), Extension `tsc -p extensions/cloudforge/tsconfig.json --noEmit` (0 errors), `node extensions/cloudforge/esbuild.webview.mts`, Studio `projectFiles.test.ts` + `serviceAdapter.test.ts` + `boardState.test.ts` (61/61 pass), Extension `canvasModel.test.ts` + `restoreCenter.test.ts` (38/38 pass). Not run: live desktop restart smoke or packaged Windows installer.
+
 ## Studio header checks, 31 December 2026
 
 The floating Studio header keeps the revision, errors, inputs, and warnings on the bar with the architecture name. The name stays a short field and no longer stretches across the island. When the row is too narrow, those chips wrap onto the next line instead of drawing on top of the name, and the icon row drops under the title once it no longer fits. Below 1500px the resource list and the inspector are a little narrower. Below 1280px the panels sit lower so the second line does not cover them. Merged to main: `cloudforge-code` #208. The running Studio uses the built webview, so this shows after that bundle is rebuilt. No installer.
