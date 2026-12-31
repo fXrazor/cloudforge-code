@@ -228,12 +228,53 @@ export function eligibleReferenceTargets(architecture: Architecture, resource: R
 	return candidates;
 }
 
+export type ExpressionResourceChoice = { resource: Resource; attribute: string };
+
+/** What the expression builder may offer for one field. */
+export type ExpressionResourceLimit = {
+	choices: ExpressionResourceChoice[];
+	/** Set when every allowed target uses this attribute, so the form does not ask for one. */
+	lockedAttribute?: string;
+	/** Plain name of the thing to pick, such as "Project". */
+	label: string;
+	/** True when the field names its target types. False means any other resource on the same cloud. */
+	constrained: boolean;
+};
+
+/**
+ * Resources the expression builder may point at. A field that names its targets (a Google `project`)
+ * lists only those. Any other field stays on the same cloud, and never lists a module output.
+ */
+export function expressionResourceChoices(architecture: Pick<Architecture, 'resources'>, owner: Resource, definition?: AttrDef, liveSchemas?: LiveSchemaMap): ExpressionResourceLimit {
+	if (definition?.refTypes?.length) {
+		const byId = new Map<string, ExpressionResourceChoice>();
+		for (const candidate of eligibleReferenceTargets(architecture as Architecture, owner, definition, liveSchemas)) {
+			if (candidate.resource.kind === 'module' || byId.has(candidate.resource.id)) { continue; }
+			byId.set(candidate.resource.id, { resource: candidate.resource, attribute: candidate.attribute });
+		}
+		const choices = [...byId.values()];
+		const attributes = new Set(choices.map(choice => choice.attribute));
+		const singleType = definition.refTypes.length === 1 ? definition.refTypes[0] : undefined;
+		const named = singleType ? getDef(singleType)?.displayName : undefined;
+		const lockedAttribute = choices.length === 0 ? definition.refAttr : attributes.size === 1 ? [...attributes][0] : undefined;
+		return { choices, ...(lockedAttribute ? { lockedAttribute } : {}), label: named ?? 'matching resource', constrained: true };
+	}
+	return {
+		choices: architecture.resources
+			.filter(candidate => candidate.id !== owner.id && candidate.kind !== 'module' && candidate.provider === owner.provider)
+			.map(resource => ({ resource, attribute: '' })),
+		label: 'resource',
+		constrained: false,
+	};
+}
+
 /**
  * Every Terraform resource exports `id`, even a type that is only known from an imported schema (whose definition
- * lists no exports). A reference inferred from a `*_name` argument reads the target's `name`.
+ * lists no exports). A reference inferred from a `*_name` argument reads the target's `name`. An inferred
+ * `refAttr` such as `project_id` is accepted on its own, so a loaded schema with a short export list cannot hide it.
  */
 function referenceableAttribute(type: string, attribute: string, definition: AttrDef, liveSchemas?: LiveSchemaMap): boolean {
-	if (attribute === 'id' || (definition.refInferred && attribute === 'name')) { return true; }
+	if (attribute === 'id' || (definition.refInferred && (attribute === 'name' || attribute === definition.refAttr))) { return true; }
 	return (getDef(type)?.exported ?? []).includes(attribute) || liveSchemaOutputs(liveSchemas?.[type]).includes(attribute);
 }
 

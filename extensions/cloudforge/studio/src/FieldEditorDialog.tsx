@@ -13,6 +13,7 @@ import { resourceDefinition } from './fixture.ts';
 import { evaluateCidrExpression } from './networkAddressing.ts';
 import { editableNameSuffix, parseStructuredExpression } from './structuredExpression.ts';
 import { expressionPreview, expressionSummary } from './terraformExpression.ts';
+import { foreignReferenceWarning } from './referenceChoices.ts';
 
 /** True inside the large configuration form, which edits every value in place. */
 export const FullFormContext = createContext(false);
@@ -29,8 +30,9 @@ export function TerraformField({ id, labelId, name, definition, terraform, alter
 	const [open, setOpen] = useState(false);
 	const row = useRef<HTMLDivElement>(null);
 	const edit = useRef<HTMLButtonElement>(null);
-	const { expression, architecture, onChange, onRevealResource } = terraform;
+	const { expression, architecture, onChange, onRevealResource, owner, liveSchemas } = terraform;
 	const preview = architecture && (expressionPreview(expression, architecture.variables) ?? evaluateCidrExpression(expression, architecture.variables));
+	const foreign = owner && architecture ? foreignReferenceWarning(architecture, owner, expression, definition, liveSchemas) : undefined;
 	const summary = expressionSummary(expression, architecture ?? { resources: [] }, preview);
 	const suffix = definition?.name === 'name' && onChange ? editableNameSuffix(expression, parseStructuredExpression(expression)) : undefined;
 	const target = summary.resource;
@@ -44,8 +46,9 @@ export function TerraformField({ id, labelId, name, definition, terraform, alter
 			{!inline && <button ref={edit} type="button" className="quiet-button configured-row-edit" aria-haspopup="dialog" aria-label={'Edit ' + label} title="See where this value comes from, or change it" onClick={() => setOpen(true)}><Pencil size={12} aria-hidden="true"/>Edit</button>}
 		</div>
 		{summary.missing && architecture && <p className="configured-row-missing"><TriangleAlert size={13} aria-hidden="true"/>{summary.missing}</p>}
+		{foreign && <p className="configured-row-missing"><TriangleAlert size={13} aria-hidden="true"/>{foreign}</p>}
 		{inline && <div className="field-editor-inline">
-			<ConfiguredValue {...terraform} inline alternatives={alternatives} onClose={() => { /* Part of the form: nothing to close. */ }}/>
+			<ConfiguredValue {...terraform} definition={definition} inline alternatives={alternatives} onClose={() => { /* Part of the form: nothing to close. */ }}/>
 			<FieldEditorActions terraform={terraform}/>
 		</div>}
 		{open && !inline && <FieldEditorDialog name={name} definition={definition} terraform={terraform} alternatives={alternatives} docsUrl={docsUrl} container={row.current?.closest<HTMLElement>('dialog') ?? row.current?.closest<HTMLElement>('.studio') ?? null} onClose={() => setOpen(false)} onClosed={() => edit.current?.focus()}/>}
@@ -66,7 +69,7 @@ function FieldEditorDialog({ name, definition, terraform, alternatives, docsUrl,
 					<Dialog.Close className="icon-button" aria-label="Close"><X size={16}/></Dialog.Close>
 				</header>
 				<div className="field-editor-body">
-					<ConfiguredValue {...value} alternatives={alternatives} onClose={onClose} onRevealResource={onRevealResource && (id => { onClose(); onRevealResource(id); })} onManageVariables={onManageVariables && (() => { onClose(); onManageVariables(); })}/>
+					<ConfiguredValue {...value} definition={definition} alternatives={alternatives} onClose={onClose} onRevealResource={onRevealResource && (id => { onClose(); onRevealResource(id); })} onManageVariables={onManageVariables && (() => { onClose(); onManageVariables(); })}/>
 					<details className="field-editor-about"><summary>About this field</summary><FieldDescription name={name} definition={definition} docsUrl={docsUrl}/></details>
 				</div>
 				{(onConfigure || onUnlink) && <footer className="field-editor-footer"><FieldEditorActions terraform={terraform} onLeave={onClose}/></footer>}

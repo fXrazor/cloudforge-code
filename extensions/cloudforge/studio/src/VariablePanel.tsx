@@ -249,6 +249,7 @@ export function VariablePanel({ planFile, onPlanFile, onNavigate, architecture, 
 			<p><strong>{[...new Set(missing)].length} input{[...new Set(missing)].length === 1 ? '' : 's'} used but not declared.</strong> Declare each one to choose its type, or use a variable you already have.</p>
 			<ul>{[...new Set(missing)].map(name => { const fix = repointed(name); return <li key={name}><code title={'var.' + name}>{name}</code><button data-address={'var.' + name} onClick={() => edit({ id: crypto.randomUUID(), name, type: 'string', description: '', sensitive: isSensitiveProperty(name) })}>Declare</button>{fix && <button title={'Change var.' + name + ' to var.' + fix.to} onClick={() => dispatch({ type: 'applyResourceCode', resources: fix.resources })}>Use {fix.to}</button>}</li>; })}</ul>
 		</div>}
+		{!!inputs?.inventory.stored?.length && <p className="field-help">Secrets marked stored are kept for this Windows user, not in the project folder. Open the variable and choose Forget secret to remove one. Git does not take them. File → Save Project as Protected Package can, if you include saved secrets. Keys and passwords made in Cloud Accounts are deleted from Project Secrets there.</p>}
 		<div className="variable-list">
 		{filtered.map(variable => {
 			const meta = provenanceByName.get(variable.name);

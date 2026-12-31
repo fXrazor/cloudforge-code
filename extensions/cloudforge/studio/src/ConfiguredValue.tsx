@@ -13,6 +13,10 @@ import { editableNameSuffix, formatStructuredExpression, parseStructuredExpressi
 import { resourceDefinition } from './fixture.ts';
 import { resourceIdentity } from './resourceIdentity.ts';
 import { resourceTitle } from './resourceNaming.ts';
+import type { AttrDef } from './cloudlab-core/catalog/index.ts';
+import type { LiveSchemaMap } from './liveSchema.ts';
+import { expressionResourceChoices, type ExpressionResourceLimit } from './fieldBindings.ts';
+import { expressionChoiceError } from './referenceChoices.ts';
 
 /** A resource's name, with its Terraform name when the two differ (two subnets both named "endpoints"). */
 function choiceLabel(resource: Resource, architecture: Pick<Architecture, 'variables'> | undefined): string {
@@ -27,6 +31,10 @@ function resourceOptionKey(resource: Resource): string {
 export interface ConfiguredValueProps {
 	readonly expression: string;
 	readonly architecture?: Pick<Architecture, 'resources' | 'variables'>;
+	/** The resource that owns this field. When set, the list stays on its cloud and on known target types. */
+	readonly owner?: Resource;
+	readonly definition?: AttrDef;
+	readonly liveSchemas?: LiveSchemaMap;
 	readonly onRevealResource?: (id: string) => void;
 	/** Writes a new expression for the field (another resource of the same type, or structured builder Apply). */
 	readonly onChange?: (expression: string) => void;
@@ -59,13 +67,17 @@ export function NameSuffix({ suffix, onChange }: { suffix: NonNullable<ReturnTyp
  * for supported references and text templates. It needs room, so it lives in FieldEditorDialog; the
  * form itself shows one line.
  */
-export function ConfiguredValue({ expression, onClose, alternatives, inline = false, architecture, onRevealResource, onChange, onSaveVariable, onManageVariables }: ConfiguredValueProps & { onClose: () => void; alternatives?: ReactNode; /** In the large form, under the field's own row: no repeated summary, and buttons only once something changed. */ inline?: boolean }) {
+export function ConfiguredValue({ expression, onClose, alternatives, inline = false, architecture, owner, definition, liveSchemas, onRevealResource, onChange, onSaveVariable, onManageVariables }: ConfiguredValueProps & { onClose: () => void; alternatives?: ReactNode; /** In the large form, under the field's own row: no repeated summary, and buttons only once something changed. */ inline?: boolean }) {
 	const parsed = useMemo(() => parseStructuredExpression(expression), [expression]);
 	const [draft, setDraft] = useState<StructuredExpression>(parsed);
 	const architectureResources = architecture?.resources;
 	const architectureVariables = architecture?.variables;
 	const variables = useMemo(() => [...(architectureVariables ?? [])].sort((a, b) => a.name.localeCompare(b.name)), [architectureVariables]);
-	const resources = useMemo(() => (architectureResources ?? []).filter(item => item.kind !== 'module').sort((a, b) => choiceLabel(a, architecture).localeCompare(choiceLabel(b, architecture)) || resourceOptionKey(a).localeCompare(resourceOptionKey(b))), [architectureResources]);
+	const limit = useMemo(() => owner ? expressionResourceChoices({ resources: architectureResources ?? [] }, owner, definition, liveSchemas) : undefined, [owner, architectureResources, definition, liveSchemas]);
+	const resources = useMemo(() => {
+		const list = limit ? limit.choices.map(choice => choice.resource) : (architectureResources ?? []).filter(item => item.kind !== 'module');
+		return [...list].sort((a, b) => choiceLabel(a, architecture).localeCompare(choiceLabel(b, architecture)) || resourceOptionKey(a).localeCompare(resourceOptionKey(b)));
+	}, [limit, architectureResources, architecture]);
 
 	useEffect(() => {
 		setDraft(parseStructuredExpression(expression));
@@ -78,8 +90,8 @@ export function ConfiguredValue({ expression, onClose, alternatives, inline = fa
 	const uses = variableUses(architecture as Architecture);
 	const defaultVarName = variables[0]?.name ?? 'prefix';
 	const defaultResource = resources[0];
-	const defaultResourceType = defaultResource ? resourceDefinition(defaultResource).type : 'azurerm_resource_group';
-	const defaultResourceName = defaultResource ? terraformIdentifier(defaultResource) : 'main';
+	const defaultResourceType = defaultResource ? resourceDefinition(defaultResource).type : owner ? '' : 'azurerm_resource_group';
+	const defaultResourceName = defaultResource ? terraformIdentifier(defaultResource) : owner ? '' : 'main';
 
 	const editVariable = (variable: VariableDefinition, value: VariableValue) => {
 		onSaveVariable?.(variable.value !== undefined ? { ...variable, value } : { ...variable, defaultValue: value });
@@ -98,7 +110,7 @@ export function ConfiguredValue({ expression, onClose, alternatives, inline = fa
 				kind: 'resourceAttrRef',
 				resourceType: existingAttr?.resourceType ?? defaultResourceType,
 				resourceName: existingAttr?.resourceName ?? defaultResourceName,
-				attribute: existingAttr?.attribute ?? 'name',
+				attribute: existingAttr?.attribute ?? limit?.lockedAttribute ?? 'name',
 			});
 			return;
 		}
@@ -125,9 +137,11 @@ export function ConfiguredValue({ expression, onClose, alternatives, inline = fa
 		setDraft({ kind: 'stringTemplate', segments: [...draft.segments, segment] });
 	};
 
+	const normalized = withLockedAttribute(draft, limit);
 	const editable = !!onChange && parsed.kind !== 'unsupported';
-	const draftError = editable ? validateStructuredExpression(draft) : undefined;
-	const draftFormatted = editable && !draftError ? formatStructuredExpression(draft) : undefined;
+	const choiceError = editable && owner ? expressionChoiceError(architecture, owner, normalized, definition, liveSchemas) : undefined;
+	const draftError = editable ? validateStructuredExpression(normalized) ?? choiceError : undefined;
+	const draftFormatted = editable && !draftError ? formatStructuredExpression(normalized) : undefined;
 	const draftPreview = draftFormatted ? expressionPreview(draftFormatted, architecture.variables) : undefined;
 	// One plain-language helper per builder mode, in the low-code "formula" style: what it reads, when it changes.
 	const modeHelp = {
@@ -218,18 +232,18 @@ export function ConfiguredValue({ expression, onClose, alternatives, inline = fa
 						)}
 						{draft.kind === 'resourceAttrRef' && (
 							<div className="expression-builder-row">
-								{resources.length > 0 && (
+								{(resources.length > 0 || (owner && !resourceListed(resources, draft.resourceType, draft.resourceName))) && (
 									<label>
-										<span>Resource</span>
+										<span>{limit?.constrained ? limit.label : 'Resource'}</span>
 										<select
 											aria-label="Target resource"
-											value={resources.some(r => resourceDefinition(r).type === draft.resourceType && terraformIdentifier(r) === draft.resourceName) ? `${draft.resourceType}.${draft.resourceName}` : ''}
+											value={resourceListed(resources, draft.resourceType, draft.resourceName) ? `${draft.resourceType}.${draft.resourceName}` : ''}
 											onChange={event => {
 												const picked = resources.find(r => resourceOptionKey(r) === event.target.value);
-												if (picked) { setDraft({ ...draft, resourceType: resourceDefinition(picked).type, resourceName: terraformIdentifier(picked) }); }
+												if (picked) { setDraft({ ...draft, resourceType: resourceDefinition(picked).type, resourceName: terraformIdentifier(picked), attribute: attributeFor(limit, picked, draft.attribute) }); }
 											}}
 										>
-											{!resources.some(r => resourceDefinition(r).type === draft.resourceType && terraformIdentifier(r) === draft.resourceName) && (
+											{!resourceListed(resources, draft.resourceType, draft.resourceName) && (
 												<option value="">{draft.resourceType}.{draft.resourceName}</option>
 											)}
 											{resources.map(r => <option key={r.id} value={resourceOptionKey(r)}>{choiceLabel(r, architecture)} ({resourceDefinition(r).type})</option>)}
@@ -238,7 +252,9 @@ export function ConfiguredValue({ expression, onClose, alternatives, inline = fa
 								)}
 								<label>
 									<span>Attribute</span>
-									<input aria-label="Resource attribute name" value={draft.attribute} spellCheck={false} placeholder="id" onChange={event => setDraft({ ...draft, attribute: event.target.value.trim() })} />
+									{limit?.lockedAttribute
+										? <span>{normalized.kind === 'resourceAttrRef' ? normalized.attribute : draft.attribute}</span>
+										: <input aria-label="Resource attribute name" value={draft.attribute} spellCheck={false} placeholder="id" onChange={event => setDraft({ ...draft, attribute: event.target.value.trim() })} />}
 								</label>
 							</div>
 						)}
@@ -267,22 +283,24 @@ export function ConfiguredValue({ expression, onClose, alternatives, inline = fa
 											)}
 											{segment.kind === 'resourceAttr' && (
 												<>
-													{resources.length > 0 && (
+													{(resources.length > 0 || (owner && !resourceListed(resources, segment.resourceType, segment.resourceName))) && (
 														<select
 															aria-label={`Resource segment ${index + 1}`}
-															value={resources.some(r => resourceDefinition(r).type === segment.resourceType && terraformIdentifier(r) === segment.resourceName) ? `${segment.resourceType}.${segment.resourceName}` : ''}
+															value={resourceListed(resources, segment.resourceType, segment.resourceName) ? `${segment.resourceType}.${segment.resourceName}` : ''}
 															onChange={event => {
 																const picked = resources.find(r => resourceOptionKey(r) === event.target.value);
-																if (picked) { updateSegment(index, { ...segment, resourceType: resourceDefinition(picked).type, resourceName: terraformIdentifier(picked) }); }
+																if (picked) { updateSegment(index, { ...segment, resourceType: resourceDefinition(picked).type, resourceName: terraformIdentifier(picked), attribute: attributeFor(limit, picked, segment.attribute) }); }
 															}}
 														>
-															{!resources.some(r => resourceDefinition(r).type === segment.resourceType && terraformIdentifier(r) === segment.resourceName) && (
+															{!resourceListed(resources, segment.resourceType, segment.resourceName) && (
 																<option value="">{segment.resourceType}.{segment.resourceName}</option>
 															)}
 															{resources.map(r => <option key={r.id} value={resourceOptionKey(r)}>{choiceLabel(r, architecture)}</option>)}
 														</select>
 													)}
-													<input aria-label={`Resource attribute ${index + 1}`} value={segment.attribute} spellCheck={false} placeholder="name" onChange={event => updateSegment(index, { ...segment, attribute: event.target.value.trim() })} />
+													{limit?.lockedAttribute
+														? <span>{normalized.kind === 'stringTemplate' && normalized.segments[index]?.kind === 'resourceAttr' ? normalized.segments[index].attribute : segment.attribute}</span>
+														: <input aria-label={`Resource attribute ${index + 1}`} value={segment.attribute} spellCheck={false} placeholder="name" onChange={event => updateSegment(index, { ...segment, attribute: event.target.value.trim() })} />}
 												</>
 											)}
 											{segment.kind === 'local' && <code>local.{segment.name}</code>}
@@ -292,7 +310,7 @@ export function ConfiguredValue({ expression, onClose, alternatives, inline = fa
 								<div className="expression-builder-add-row">
 									<button type="button" className="quiet-button" onClick={() => addSegment({ kind: 'text', value: '-' })}><Plus size={12} aria-hidden="true" />Text</button>
 									<button type="button" className="quiet-button" onClick={() => addSegment({ kind: 'var', name: defaultVarName })}><Plus size={12} aria-hidden="true" />Variable</button>
-									{defaultResource && <button type="button" className="quiet-button" onClick={() => addSegment({ kind: 'resourceAttr', resourceType: defaultResourceType, resourceName: defaultResourceName, attribute: 'name' })}><Plus size={12} aria-hidden="true" />Resource attr</button>}
+									{defaultResource && <button type="button" className="quiet-button" onClick={() => addSegment({ kind: 'resourceAttr', resourceType: defaultResourceType, resourceName: defaultResourceName, attribute: limit?.lockedAttribute || 'name' })}><Plus size={12} aria-hidden="true" />Resource attr</button>}
 								</div>
 							</div>
 						)}
@@ -326,4 +344,24 @@ export function ConfiguredValue({ expression, onClose, alternatives, inline = fa
 			<p className="field-help expression-raw-note">This one is too complex for the form. Use Edit in Terraform to change it.</p>
 		)}
 	</div>;
+}
+
+function resourceListed(resources: readonly Resource[], type: string, name: string): boolean {
+	return resources.some(resource => resourceDefinition(resource).type === type && terraformIdentifier(resource) === name);
+}
+
+function attributeFor(limit: ExpressionResourceLimit | undefined, picked: Resource, current: string): string {
+	return limit?.lockedAttribute || limit?.choices.find(choice => choice.resource.id === picked.id)?.attribute || current;
+}
+
+/** An allowed resource keeps the field's known attribute. A resource that is not allowed is left as written. */
+function withLockedAttribute(draft: StructuredExpression, limit: ExpressionResourceLimit | undefined): StructuredExpression {
+	const locked = limit?.lockedAttribute;
+	if (!locked) { return draft; }
+	const allowed = (type: string, name: string) => limit.choices.some(choice => resourceDefinition(choice.resource).type === type && terraformIdentifier(choice.resource) === name);
+	if (draft.kind === 'resourceAttrRef') { return allowed(draft.resourceType, draft.resourceName) ? { ...draft, attribute: locked } : draft; }
+	if (draft.kind === 'stringTemplate') {
+		return { ...draft, segments: draft.segments.map(segment => segment.kind === 'resourceAttr' && allowed(segment.resourceType, segment.resourceName) ? { ...segment, attribute: locked } : segment) };
+	}
+	return draft;
 }
