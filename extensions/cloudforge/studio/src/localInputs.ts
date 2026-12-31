@@ -1,3 +1,4 @@
+import { memberShape, moduleShape, nestedIssue } from './moduleShape.ts';
 import { bindingKey, type VariableBinding, type ResourceRefEntry } from './fieldBindings.ts';
 import { inputKey } from './readyModules.ts';
 import type { Resource } from './model.ts';
@@ -5,7 +6,7 @@ import type { HostModuleInspection, HostModuleVariable } from './webviewBridge.t
 import type { FileResourceValues } from './resourceValues.ts';
 import { isSensitiveProperty } from '../../src/canvas/sensitiveNames.ts';
 
-export type LocalValue = string | boolean | VariableBinding | ResourceRefEntry;
+export type LocalValue = string | boolean | { json: string } | VariableBinding | ResourceRefEntry;
 
 export const localKey = (name: string) => bindingKey({ kind: 'setting', name: inputKey(name) });
 
@@ -26,14 +27,15 @@ export function inputAccess(resource: Resource, inspection: HostModuleInspection
 	}
 
 	if (!inspection.variables.includes(field) || !validInput(field.name) || field.sensitive) { return 'Protected input. Edit in Terraform.'; }
-	if (field.typeExpr !== 'string' && field.typeExpr !== 'bool') { return 'Edit this type in Terraform.'; }
+	const shape = moduleShape(field.typeExpr);
+	if (!shape) { return 'Edit this type in Terraform.'; }
 	const uses = inspection.directBindings.filter(item => item.input === field.name);
 	if (!uses.length) { return 'No verified direct field mapping.'; }
 	if (uses.some(use => use.path.split('.').some(part => isSensitiveProperty(part)))) { return 'Protected child field.'; }
-	if (new Set(uses.map(item => item.address)).size > 1) { return 'Shared input. Review affected resources in Terraform.'; }
+	if (uses.some(use => !memberShape(shape, use.inputPath))) { return 'Unknown input member. Edit in Terraform.'; }
 	const existing = caller.attributes[field.name];
 	if (existing || inspection.passedInputs.includes(field.name)) {
-		if (existing?.kind !== 'literal' || typeof existing.value !== (field.typeExpr === 'bool' ? 'boolean' : 'string')) {
+		if (existing?.kind !== 'literal' || nestedIssue(JSON.stringify(existing.value), shape)) {
 			return 'Existing expression or protected value. Edit in Terraform.';
 		}
 	}
@@ -50,6 +52,8 @@ export function inputPatch(resource: Resource, name: string, value: LocalValue |
 	delete fieldBindings[key];
 	if (value === undefined) {
 		delete values[name];
+	} else if (typeof value === 'object' && 'json' in value) {
+		values[name] = { literal: JSON.parse(value.json) };
 	} else if (typeof value === 'object') {
 		// The normal field bindings own IDs, dependency checks and variable renames.
 		values[name] = null;
@@ -63,4 +67,18 @@ export function inputPatch(resource: Resource, name: string, value: LocalValue |
 		resourceRefs: Object.keys(resourceRefs).length ? resourceRefs : undefined,
 		fieldBindings: Object.keys(fieldBindings).length ? fieldBindings : undefined,
 	};
+}
+
+type Uses = NonNullable<HostModuleInspection['directBindings']>;
+
+export function affectedResources(uses: Uses) {
+	return [...new Set(uses.map(use => use.address))].sort();
+}
+
+/** A staged edit is deliberately outside the architecture, autosave and Undo history. */
+export function inputDecision(field: HostModuleVariable, uses: Uses, next: LocalValue | undefined, approved = false) {
+	const shape = moduleShape(field.typeExpr);
+	if (!shape || field.sensitive || !validInput(field.name) || !uses.length || uses.some(use => use.input !== field.name || !memberShape(shape, use.inputPath))) { return { error: 'Refresh the inspection.', commit: false }; }
+	const issue = next && typeof next === 'object' && 'json' in next ? nestedIssue(next.json, shape) : undefined;
+	return { error: issue, commit: !issue && (approved || affectedResources(uses).length === 1) };
 }

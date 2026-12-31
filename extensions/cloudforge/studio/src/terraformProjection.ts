@@ -172,7 +172,8 @@ export function projectTerraform(architecture: Architecture, selected?: Resource
 							inputs[name] = resolve(target, { $expr: 'var.unresolved_input' });
 						}
 					} else {
-						inputs[name] = { $expr: JSON.stringify(value).replace(/[$%]\{/g, match => match[0] + match) };
+						const literal = typeof value === 'object' ? value.literal : value;
+						inputs[name] = { $expr: JSON.stringify(literal).replace(/[$%]\{/g, match => match[0] + match) };
 					}
 				}
 			}

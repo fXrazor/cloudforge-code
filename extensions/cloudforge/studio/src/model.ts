@@ -48,7 +48,7 @@ export interface Resource {
 	/** Only explicit overrides on the parent call. Child resources stay read-only. */
 	localModuleEdits?: {
 		source: string;
-		values: Record<string, string | boolean | null>;
+		values: Record<string, string | boolean | { literal: unknown } | null>;
 	};
 	parentId?: string;
 	/** Visual containment override. Undefined follows inheritance; null explicitly means canvas. */

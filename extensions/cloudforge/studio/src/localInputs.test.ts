@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { inputAccess, inputPatch, validInput } from './localInputs.ts';
+import { affectedResources, inputDecision, inputAccess, inputPatch, validInput } from './localInputs.ts';
 import type { Resource } from './model.ts';
 import type { HostModuleInspection } from './webviewBridge.ts';
 import type { FileResourceValues } from './resourceValues.ts';
@@ -32,8 +32,7 @@ test('direct use of an exposed input edits only the caller, even when names diff
 
 test('older services, unavailable sources and stale or unrelated calls are read-only', () => {
 	for (const patch of [{ directBindings: undefined }, { variables: [] }, { source: '../other' }, { modulePath: ['other'] },
-		{ graph: null }, { callerRevision: 'old' }, { moduleRevision: 'old' }, { directBindings: [] }, { directBindings: [{ ...binding, path: 'admin_password' }] },
-		{ directBindings: [binding, { ...binding, address: 'azurerm_network_interface.second' }] }]) {
+		{ graph: null }, { callerRevision: 'old' }, { moduleRevision: 'old' }, { directBindings: [] }, { directBindings: [{ ...binding, path: 'admin_password' }] },]) {
 		assert.ok(access(patch));
 	}
 	assert.ok(access({}, { ...caller, address: 'module.other' }));
@@ -47,4 +46,46 @@ test('caller expressions, protected fields and undeclared arguments are never tr
 	assert.ok(inputAccess(resource, inspection, 'parent', caller, { ...field, name: 'private' }));
 	const sensitive = { ...field, sensitive: true };
 	assert.ok(inputAccess(resource, { ...inspection, variables: [sensitive] }, 'parent', caller, sensitive));
+});
+
+test('one target edits immediately, a shared edit and reset both require explicit approval', () => {
+	const shared = [binding, { ...binding, address: 'azurerm_network_interface.second' }];
+	assert.equal(access({ directBindings: shared }), undefined);
+	assert.deepEqual(affectedResources([...shared, binding]), shared.map(item => item.address));
+	assert.equal(inputDecision(field, [binding, binding], 'change').commit, true);
+	for (const next of ['new', undefined, { variableId: 'v' }, { resourceId: 'net', attribute: 'id' }]) {
+		assert.equal(inputDecision(field, shared, next).commit, false);
+		assert.equal(inputDecision(field, shared, next, true).commit, true);
+	}
+	assert.equal(inputDecision(field, [], 'change', true).commit, false);
+});
+
+test('nested fields require a declared path and validate the whole shape before approval', () => {
+	const network = { ...field, typeExpr: 'object({ subnet = string routes = list(object({ enabled = bool, priority = number })) tags = optional(map(string)) })' };
+	const uses = [{ ...binding, inputPath: ['subnet'] }];
+	const local = { ...inspection, variables: [network], directBindings: uses };
+	assert.equal(inputAccess(resource, local, 'parent', caller, network), undefined);
+	assert.ok(inputAccess(resource, { ...local, directBindings: [{ ...binding, inputPath: ['other'] }] }, 'parent', caller, network));
+	const value = { json: JSON.stringify({ subnet: '', routes: [{ enabled: false, priority: 0 }] }) };
+	assert.equal(inputDecision(network, uses, value).commit, true);
+	const shared = [...uses, { ...uses[0], address: 'azurerm_network_interface.second' }];
+	assert.equal(inputDecision(network, shared, value).commit, false);
+	assert.equal(inputDecision(network, shared, value, true).commit, true);
+	assert.equal(inputDecision(network, uses, value, true).commit, true);
+	for (const json of ['{', '{}', 'null', '{"subnet":"x","routes":[{"enabled":"yes"}]}', '{"subnet":"x","routes":[],"bad":true}', '{"subnet":"x","routes":[],"tags":{"password":"bad"}}']) {
+		assert.ok(inputDecision(network, uses, { json }, true).error);
+	}
+});
+
+test('nested callers preserve protected members and only accept known structural constraints', () => {
+	for (const typeExpr of ['object({password=string})', 'object({name=string name=bool})', 'object({id=any})', 'list(string) trailing', 'object({subnet=optional(string, local.default)})']) {
+		const variable = { ...field, typeExpr };
+		assert.ok(inputAccess(resource, { ...inspection, variables: [variable] }, 'parent', caller, variable));
+	}
+	const tags = { ...field, typeExpr: 'map(string)' };
+	const local = { ...inspection, variables: [tags] };
+	const values = (value: unknown): FileResourceValues => ({ ...caller, attributes: { ...caller.attributes, subnet: { kind: 'literal', value } } });
+	assert.equal(inputAccess(resource, local, 'parent', values({ tier: 'private' }), tags), undefined);
+	assert.ok(inputAccess(resource, local, 'parent', values({ password: 'hidden' }), tags));
+	assert.ok(inputAccess(resource, local, 'parent', values({ tier: null }), tags));
 });

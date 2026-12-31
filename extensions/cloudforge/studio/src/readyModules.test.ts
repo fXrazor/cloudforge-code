@@ -112,3 +112,21 @@ test('editing an exposed local NIC input changes the parent module only and supp
 		assert.ok(terraformCode(next.present).split('\n').some(line => line.trim().startsWith('enabled') && line.trim().endsWith(JSON.stringify(value))));
 	}
 });
+
+test('a reviewed nested edit is one undoable change to the caller and escapes interpolation', () => {
+	const nic = { ...resource, settings: { Source: './modules/nic', Version: '', 'Source type': 'Local' } };
+	const before = createHistory({ ...base, resources: [nic], connections: [] });
+	const nested = { subnet: 'private', tags: { note: '\u0024{var.keep_literal}' }, routes: [{ priority: 0, enabled: false }, { priority: 1, enabled: true }] };
+	const patch = inputPatch(nic, 'network', { json: JSON.stringify(nested) });
+	const changed = historyReducer(before, { type: 'update', id: nic.id, patch });
+	const text = terraformCode(changed.present);
+	assert.match(text, /network\s*=\s*\{"subnet":"private"/);
+	assert.match(text, /"priority":0,"enabled":false/);
+	assert.ok(text.includes('$$' + '{var.keep_literal}'));
+	assert.doesNotMatch(text, /subnet_id|azurerm_network_interface/);
+	const undo = historyReducer(changed, { type: 'undo' });
+	assert.equal(terraformCode(undo.present), terraformCode(before.present));
+	assert.equal(terraformCode(historyReducer(undo, { type: 'redo' }).present), text);
+	const reset = historyReducer(changed, { type: 'update', id: nic.id, patch: inputPatch(changed.present.resources[0], 'network', undefined) });
+	assert.equal(terraformCode(reset.present), terraformCode(before.present));
+});
