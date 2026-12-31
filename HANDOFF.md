@@ -1,5 +1,15 @@
 # CloudForge Code OSS handoff
 
+## Phase 3 · Direct local inputs · in progress
+
+Resume here. Codex owns integration on codex/live-modules-m1 in both repositories. Desktop E:/CF-live-L1-f102cbc #207 starts at edc1647400f (#203, itself stacked on #192). Service E:/CF-M1-service fXrazor/cloudforge-backend#92 starts at a2b1f30, code a65a56c, handoff 59b1692. No merges or installers. Keep public discovery dormant. No changes to the live save queue, Workbench sync or recovery. Git and local import still add references. No automatic Git download or remote inspection.
+
+- [x] M1 / M2 implementation. Optional v1 readModule directBindings from the service. Desktop 9dfb289a253 validates the reply in canvas/protocol, serviceAdapters and extension.ts, plus Studio webviewBridge. Older services retain inspection with read-only inputs.
+- [x] M3 first local path. 6765e5f252c and e00adb266b3. Save a local call, select Inspect child module. App passes current caller values into both ResourceFields surfaces. LocalModuleFields reuses SchemaField and the existing field bindings. localInputs, model and terraformProjection store only parent overrides. An HCL NIC ip_configuration.subnet_id = var.subnet uses the caller argument subnet. Read-only for unavailable, shared across known resources, unverified, sensitive, unsupported and expression-backed values. No CSS or generated provider definitions changed.
+- [x] 27 targeted tests at e00adb266b3. Node 24 with 256 MB heap, --test --test-concurrency=1 test/serviceAdapters.test.ts studio/src/localInputs.test.ts studio/src/readyModules.test.ts from extensions/cloudforge. Includes caller-only draft payload, Undo, bool, empty text, variable and reference projection. Syntax transforms only, not full type checks. No desktop. Stopped the separate formControls.test.ts attempt after 35 seconds. Do not repeat heavy jobs on this PC.
+- [ ] Next on a build host. Run the Rust fixture named in backend HANDOFF, both type checks and formControls. Pair the service and desktop, save and reopen the local NIC fixture, compare child hashes, verify existing literals, Undo/Redo, invalidated access and stale concurrent edits. Confirm keyboard, layout and focus in both sizes and themes. No applied save or runtime integration proof yet.
+- [ ] Still open in #191. M01/M03/M08 complex and repeated paths, overrides and locals, dependency impact and approval for shared values, real null/default and nested round trips, pinned Azure pilot and reconnection. Direct bindings are partial evidence. Do not infer writable fields by name. Keep existing registry metadata and forms compatible. Previous Phase 1 and 2 limits below still apply. No release sign-off.
+
 ## Phase 2 · Personal imports and navigation · draft #203
 
 Codex owns CloudForge Code in E:/CF-live-L1-f102cbc. Branch codex/live-modules-r1 starts at b30b2e7928e on #192. Review #203 against that branch. Follow #191 for the full plan. Dale authorised proceeding with the remaining Phase 1 verification recorded.
