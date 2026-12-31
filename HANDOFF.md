@@ -1,5 +1,14 @@
 # CloudForge Code OSS handoff
 
+## Phase 3 · Caller-driven child instances and mixed Azure networks
+
+Codex integration on codex/live-modules-m1. CloudForge-Code E:/CF-live-L1-f102cbc #207 from be74e0bbe64 to 607249a1400. CloudForge-Backend E:/CF-M1-service #92 from 8fd4dfa to 5a5c60e. Keep both drafts and existing stack. No merge, launch, installer, discovery or deployment.
+
+- [x] Backend service/src/modules/input_uses.rs and protocol v1 describe direct count and for_each drivers by non-sensitive variable name only. Desktop protocol, serviceAdapters, webviewBridge, App and localInputs verify same-type pass-through to explicit caller numbers, maps and sets of strings. Review includes sorted instance addresses. Up to 32 per call, overall traversal budget 512. Missing evidence blocks the affected input. No editing child files.
+- [x] ModuleFields, readyModules and networkExpression reuse the existing HCL tokenizer from cloudlab-core/hcl.ts and SchemaField. For the existing Azure VM 0.23.0 pin, splice one statically keyed inline NIC subnet literal or direct variable/subnet ID reference after review. Other expressions and comments stay intact. Unavailable targets are read-only. Reference text stays in the caller expression, without automatic nested reference rename tracking.
+- [x] Sequential lightweight checks. 69 across readyModules, localInputs, serviceAdapters, boundFieldRestore, fieldHelp, fieldIssues, formTiers, formBuildTerraform and terraformExpression. 48 across the six live suites listed below. Isolated render and variable picker Cancel/Apply, syntax transform, protocol fixtures and diff checks passed. Single-job offline Rust harness E:/CFStage/phase3-input-uses passed 10 tests including parsing both generated network examples. No full compilation or desktop runtime claim.
+- [ ] Next on a build host run full type checks and service tests, then paired file save, reopen, rename, conflict and Undo checks with a nested for_each and mixed NIC expressions. Repeated roots, arbitrary computed counts, non-simple keys, for expressions, whole-map variables, dynamic subnet lookups and plan-only identities remain outside automatic edits. Require verified scope and revisions before extending. Previous release checks still apply.
+
 ## Phase 3 · Nested local instances and Azure VM pilot
 
 Codex owns integration on codex/live-modules-m1. Desktop E:/CF-live-L1-f102cbc draft #207 from 85654d3416a through b9db0fdd8d8 and d3385a0e79d. Backend E:/CF-M1-service draft #92 from a187239 through e1cacd6 and edaeb3b. Keep desktop stack intact. No merge, desktop launch, installer, discovery or deployment.
