@@ -960,7 +960,7 @@ export function formatLearningNoteHoverMarkdown(
 		lines.push('\n**Docs:** ' + safeDocs.map(doc => `[${escapeMarkdownText(doc.label)}](${doc.url})`).join(' · '));
 	}
 	const editArgs = encodeURIComponent(JSON.stringify([address]));
-	lines.push(`\n[Edit note](command:cloudforge.addResourceNote?${editArgs}) · [Open Learning Studio](command:cloudforge.openLearningStudio?%5B%22task%22%5D)`);
+	lines.push(`\n[Edit note](command:cloudforge.addResourceNote?${editArgs}) · [Open Architecture Guide](command:cloudforge.openLearningStudio?%5B%22task%22%5D)`);
 	return lines.join('\n');
 }
 
@@ -1245,7 +1245,7 @@ export function buildLearningStudioHtml(state: LearningStudioViewState, nonce: s
 					</div>`).join('');
 			bodyHtml = `
 				<section class="entry">
-					<h3>Learning task &amp; checklist</h3>
+					<h3>Architecture task &amp; checklist</h3>
 					<p class="notice">Stored locally in CloudForge service data (never modifies your Git repository or Terraform files).</p>
 					<form id="task-form" class="form-grid">
 						<label>Task title<input name="title" type="text" maxlength="200" value="${escapeHtml(task?.title ?? '')}" placeholder="e.g. Build Azure Hub-and-Spoke lab" required></label>
@@ -1612,7 +1612,7 @@ export function buildLearningStudioHtml(state: LearningStudioViewState, nonce: s
 <meta charset="UTF-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}';">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>${onAgents ? 'Agent settings' : 'CloudForge Learning Studio'}</title>
+<title>${onAgents ? 'Agent settings' : 'Architecture Guide'}</title>
 <style nonce="${nonce}">
 	:root { color-scheme: light dark; }
 	* { box-sizing: border-box; }
@@ -1872,19 +1872,18 @@ export function buildLearningStudioHtml(state: LearningStudioViewState, nonce: s
 </head>
 <body>
 <div class="shell">
-	<nav class="rail" aria-label="Learning Studio sections">
-		<h1 class="rail-title">${onAgents ? 'Agent settings' : 'Learning Studio'}</h1>
+	<nav class="rail" aria-label="${onAgents ? 'Agent settings sections' : 'Architecture Guide sections'}">
+		<h1 class="rail-title">${onAgents ? 'Agent settings' : 'Architecture Guide'}</h1>
 		<div class="rail-sub">${headerSub}</div>
-		<div class="rail-group">Learning</div>
-		${navItem('task', 'Task and notes', state.record?.task?.requirements.length ?? 0)}
-		${navItem('proposals', 'Suggested changes', pendingCount)}
-		${navItem('blueprints', 'Starter designs', state.blueprints.length)}
-		${navItem('skills', 'Guides', state.skills.length)}
-		<div class="rail-group">Agents</div>
+		${onAgents ? `
 		${navItem('models', 'Providers & sign-ins', (state.aiProviders ?? []).reduce((sum, p) => sum + p.modelCount, 0))}
 		${navItem('preferences', 'Preferences')}
 		${navItem('parts', 'Skills and tokens')}
-		${navItem('agents', 'Connect other agents', state.grants.filter(g => g.active && !g.revoked).length)}
+		${navItem('agents', 'Connect other agents', state.grants.filter(g => g.active && !g.revoked).length)}` : `
+		${navItem('task', 'Task and notes', state.record?.task?.requirements.length ?? 0)}
+		${navItem('proposals', 'Suggested changes', pendingCount)}
+		${navItem('blueprints', 'Starter designs', state.blueprints.length)}
+		${navItem('skills', 'Guides', state.skills.length)}`}
 		<div class="rail-footer">
 			<button type="button" class="ghost-btn" data-action="refresh">Refresh</button>
 		</div>

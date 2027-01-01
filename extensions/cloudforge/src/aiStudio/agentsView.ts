@@ -66,7 +66,29 @@ export function usagePercent(use: ContextUse | undefined): number | undefined {
 	return use ? chatFill(use, false)?.percent : undefined;
 }
 
-/** Contextual interactive controls in the CloudForge Agents top strip: Live Editing toggle, pending changes, selected block handoff, agent + quick task picker, split workspace, skills, worktrees, and detailed usage graph. */
+const CHEVRON_SVG = '<svg class="chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>';
+const CHECK_SVG = '<svg class="check" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.2 6.3 4.8 8.8 9.8 3.4"/></svg>';
+const SPARK_SVG = '<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2 9.4 6.6 13.8 8 9.4 9.4 8 13.8 6.6 9.4 2.2 8 6.6 6.6Z"/></svg>';
+
+function agentSubtitle(id: string): string {
+	switch (id) {
+		case 'opencode2': return 'Built-in · Connected models';
+		case 'claude': return 'Local Claude Code CLI';
+		case 'codex': return 'Local Codex CLI';
+		case 'gemini': return 'Local Gemini CLI';
+		default: return 'Local agent CLI';
+	}
+}
+
+interface QuickTaskItem {
+	readonly id: string;
+	readonly label: string;
+	readonly detail: string;
+	readonly badge?: string;
+	readonly tone?: 'warn' | 'accent';
+}
+
+/** Contextual interactive controls in the CloudForge Agents top strip: Live Editing toggle, pending changes, selected block handoff, styled agent + quick task picker, split workspace, skills, worktrees, and detailed usage graph. */
 export function renderAgentsBar(bar: AgentsBar): string {
 	if (!bar.running || !bar.hasArchitecture || bar.away) { return ''; }
 	const liveAction = bar.live ? 'agentsLiveOff' : 'agentsLiveOn';
@@ -78,19 +100,22 @@ export function renderAgentsBar(bar: AgentsBar): string {
 	const selected = bar.selected
 		? `<button type="button" class="pill" data-action="agentsTaskSelected" title="Send ${escapeHtml(bar.selected)} with its neighbours and file location into a focused agent chat">Ask about ${escapeHtml(bar.selected)}</button>`
 		: '';
-	const agentPicker = bar.agents && bar.agents.length > 1
-		? `<select class="place task-pick" data-agent-pick aria-label="Agent for quick tasks" title="Choose which agent launches quick tasks">${bar.agents.map(choice => `<option value="${escapeHtml(choice.id)}">${escapeHtml(choice.label)}</option>`).join('')}</select>`
+	const defaultAgent = bar.agents?.[0];
+	const agentPicker = bar.agents && bar.agents.length > 1 && defaultAgent
+		? `<div class="bar-drop" data-drop="agent"><button type="button" class="combo-btn combo-agent" data-agent-pick data-agent-value="${escapeHtml(defaultAgent.id)}" data-drop-trigger="agent" aria-haspopup="listbox" aria-expanded="false" aria-label="Agent for quick tasks" title="Choose which agent launches quick tasks"><span class="combo-label" data-agent-label>${escapeHtml(defaultAgent.label)}</span>${CHEVRON_SVG}</button><div class="bar-menu agent-menu" role="listbox" aria-label="Choose agent for quick tasks" hidden><div class="menu-head">Quick task agent</div>${bar.agents.map((choice, index) => `<button type="button" class="menu-item${index === 0 ? ' is-selected' : ''}" role="option" aria-selected="${index === 0}" data-pick-agent="${escapeHtml(choice.id)}" data-pick-label="${escapeHtml(choice.label)}"><span class="agent-badge${choice.id === 'opencode2' ? ' is-cf' : ''}" aria-hidden="true">${SPARK_SVG}</span><span class="menu-copy"><span class="menu-title">${escapeHtml(choice.label)}</span><span class="menu-sub">${escapeHtml(agentSubtitle(choice.id))}</span></span>${CHECK_SVG}</button>`).join('')}</div></div>`
 		: '';
-	const tasks = [
-		...(bar.issueCount > 0 ? [`<option value="fixIssues">Fix issues (${bar.issueCount})</option>`] : []),
-		'<option value="review">Review security &amp; cost</option>',
-		'<option value="tidyCanvas">Tidy &amp; document canvas</option>',
-		'<option value="organizeFiles">Organize .tf files</option>',
-		'<option value="architectureTeam">Run Architecture Team (Build + Policy + Docs)</option>',
-		...(bar.selected ? [`<option value="selectedBlock">Work on ${escapeHtml(bar.selected)}</option>`] : [])
-	].join('');
+	const taskItems: QuickTaskItem[] = [
+		...(bar.issueCount > 0 ? [{ id: 'fixIssues', label: `Fix issues (${bar.issueCount})`, detail: 'Resolve validation and design findings', badge: String(bar.issueCount), tone: 'warn' as const }] : []),
+		{ id: 'review', label: 'Review security & cost', detail: 'Audit security boundaries, policies, and sizing' },
+		{ id: 'tidyCanvas', label: 'Tidy & document canvas', detail: 'Fix overlaps, align stacks, and update notes' },
+		{ id: 'organizeFiles', label: 'Organize .tf files', detail: 'Split resources cleanly into topic files' },
+		{ id: 'architectureTeam', label: 'Run Architecture Team (Build + Policy + Docs)', detail: 'Coordinate build, reviewer, and writer agents', badge: 'Team', tone: 'accent' },
+		...(bar.selected ? [{ id: 'selectedBlock', label: `Work on ${bar.selected}`, detail: 'Inspect and update the selected canvas block' }] : [])
+	];
+	const taskMenu = `<div class="bar-drop" data-drop="task"><button type="button" class="combo-btn combo-task" data-agent-task data-drop-trigger="task" aria-haspopup="menu" aria-expanded="false" aria-label="Launch quick agent task" title="Launch a focused agent task on this architecture"><span>Quick task…</span>${CHEVRON_SVG}</button><div class="bar-menu task-menu" role="menu" aria-label="Quick tasks" hidden><div class="menu-head"><span>Quick tasks</span><span class="menu-agent-hint" data-task-agent-hint>${escapeHtml(defaultAgent?.label ?? 'CloudForge Agent')}</span></div>${taskItems.map(item => `<button type="button" class="menu-item" role="menuitem" data-run-task="${escapeHtml(item.id)}"><span class="menu-copy"><span class="menu-title">${escapeHtml(item.label)}${item.badge ? `<span class="menu-badge${item.tone ? ` is-${item.tone}` : ''}">${escapeHtml(item.badge)}</span>` : ''}</span><span class="menu-sub">${escapeHtml(item.detail)}</span></span></button>`).join('')}</div></div>`;
+	const quickLaunch = `<div class="quick-combo${agentPicker ? ' has-agent' : ''}">${agentPicker}${taskMenu}</div>`;
 	const usageLabel = bar.usage?.percent !== undefined ? `Usage · ${bar.usage.percent}%` : 'Usage';
-	return `<div class="bar-actions"><button type="button" class="pill${bar.live ? ' live' : ''}" data-action="${liveAction}" aria-pressed="${bar.live}" title="${bar.live ? 'Turn off live editing' : 'Allow agents to edit Terraform and the canvas live'}"><span class="dot" aria-hidden="true"></span>${liveLabel}${activeNote}</button>${pending}${selected}${agentPicker}<select class="place task-pick" data-agent-task aria-label="Launch quick agent task" title="Launch a focused agent task on this architecture"><option value="" selected disabled>Quick task…</option>${tasks}</select><button type="button" class="pill" data-action="agentsSplit" title="Dock CloudForge Studio canvas on the left and CloudForge Agents on the right">Split canvas</button><button type="button" class="pill" data-action="agentsSkills" title="Switch CloudForge skills and tools on or off for every agent">Skills</button><button type="button" class="pill" data-action="agentsWorkspaces" title="Inspect agent worktree paths on disk and wipe old worktrees">Workspaces</button><button type="button" class="pill" data-action="agentsCanvas" title="Reveal the CloudForge Studio canvas">Show canvas</button><button type="button" class="pill${bar.usage?.open ? ' live' : ''}" data-action="agentsUsage" aria-pressed="${!!bar.usage?.open}" title="Inspect detailed conversation usage and context graph">${usageLabel}</button></div>`;
+	return `<div class="bar-actions"><button type="button" class="pill${bar.live ? ' live' : ''}" data-action="${liveAction}" aria-pressed="${bar.live}" title="${bar.live ? 'Turn off live editing' : 'Allow agents to edit Terraform and the canvas live'}"><span class="dot" aria-hidden="true"></span>${liveLabel}${activeNote}</button><button type="button" class="pill" data-action="agentsReconnect" title="Re-register this architecture's CloudForge MCP tools and live canvas bridge in Agents">Reconnect</button>${pending}${selected}${quickLaunch}<button type="button" class="pill" data-action="agentsSplit" title="Dock CloudForge Studio canvas on the left and CloudForge Agents on the right">Split canvas</button><button type="button" class="pill" data-action="agentsSkills" title="Switch CloudForge skills and tools on or off for every agent">Skills</button><button type="button" class="pill" data-action="agentsWorkspaces" title="Inspect agent worktree paths on disk and wipe old worktrees">Workspaces</button><button type="button" class="pill" data-action="agentsCanvas" title="Reveal the CloudForge Studio canvas">Show canvas</button><button type="button" class="pill${bar.usage?.open ? ' live' : ''}" data-action="agentsUsage" aria-pressed="${!!bar.usage?.open}" title="Inspect detailed conversation usage and context graph">${usageLabel}</button></div>`;
 }
 
 /** Everything around the frame: nothing while all is well. What people switch is in the window's tab row. The frame itself stays in the page, so a redraw never reloads it. */
@@ -126,16 +151,45 @@ const AGENTS_CSS = `
 #frame iframe { flex: 1; min-height: 0; width: 100%; border: 0; }
 #agents .said { display: flex; align-items: center; gap: 10px; margin: 6px 10px; }
 #agents .said span { flex: 1; }
-#agents > #place { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 10px; border-bottom: 1px solid var(--vscode-panel-border, transparent); }
+#agents > #place { position: relative; z-index: 30; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 10px; border-bottom: 1px solid var(--vscode-panel-border, transparent); }
 #place .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 160px; }
 #place .bar-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-left: auto; }
-#place .pill { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--vscode-panel-border, rgba(128,128,128,.3)); background: transparent; color: var(--vscode-foreground); }
+#place .pill { display: inline-flex; align-items: center; gap: 5px; height: 24px; font-size: 12px; padding: 0 9px; border-radius: 999px; border: 1px solid var(--vscode-panel-border, rgba(128,128,128,.3)); background: transparent; color: var(--vscode-foreground); white-space: nowrap; }
 #place .pill:hover { background: var(--vscode-toolbar-hoverBackground, rgba(128,128,128,.16)); }
 #place .pill.live { border-color: var(--violet); background: color-mix(in srgb, var(--violet) 18%, transparent); color: var(--vscode-foreground); }
 #place .pill.pending { border-color: #d97706; background: color-mix(in srgb, #d97706 16%, transparent); }
 #place .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--vscode-descriptionForeground); }
 #place .pill.live .dot { background: #22c55e; }
-#place .task-pick { font-size: 12px; padding: 3px 8px; border-radius: 999px; }
+#place .quick-combo { display: inline-flex; align-items: stretch; height: 24px; border-radius: 999px; border: 1px solid var(--vscode-panel-border, rgba(128,128,128,.3)); background: transparent; }
+#place .quick-combo:has([aria-expanded="true"]) { border-color: var(--violet); background: color-mix(in srgb, var(--violet) 12%, transparent); }
+#place .bar-drop { position: relative; display: flex; align-items: stretch; }
+#place .combo-btn { display: inline-flex; align-items: center; gap: 5px; height: 100%; padding: 0 9px; border: 0; border-radius: 999px; background: transparent; color: var(--vscode-foreground); font-size: 12px; white-space: nowrap; }
+#place .quick-combo.has-agent .combo-agent { border-radius: 999px 0 0 999px; padding: 0 8px 0 9px; border-right: 1px solid var(--vscode-panel-border, rgba(128,128,128,.3)); }
+#place .quick-combo.has-agent .combo-task { border-radius: 0 999px 999px 0; padding: 0 9px 0 8px; }
+#place .combo-btn:hover { background: var(--vscode-toolbar-hoverBackground, rgba(128,128,128,.16)); }
+#place .combo-btn[aria-expanded="true"] { background: color-mix(in srgb, var(--violet) 16%, transparent); }
+#place .combo-btn .chev { width: 10px; height: 10px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; opacity: .72; transition: transform .12s ease; }
+#place .combo-btn[aria-expanded="true"] .chev { transform: rotate(180deg); opacity: 1; }
+#place .agent-badge { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 999px; background: color-mix(in srgb, var(--vscode-foreground) 10%, transparent); color: var(--vscode-foreground); flex: none; }
+#place .agent-badge.is-cf { background: color-mix(in srgb, var(--violet) 20%, transparent); color: var(--violet); }
+#place .agent-badge .ico { width: 11px; height: 11px; fill: currentColor; }
+#place .bar-menu { position: absolute; top: calc(100% + 6px); right: 0; z-index: 50; min-width: 240px; max-width: min(320px, calc(100vw - 24px)); padding: 5px; border-radius: 10px; border: 1px solid var(--vscode-panel-border, rgba(128,128,128,.35)); background: var(--vscode-menu-background, var(--vscode-sideBar-background, var(--vscode-editor-background))); color: var(--vscode-menu-foreground, var(--vscode-foreground)); box-shadow: 0 12px 32px rgba(0, 0, 0, .35); display: flex; flex-direction: column; gap: 2px; }
+#place .agent-menu { left: 0; right: auto; min-width: 232px; }
+#place .task-menu { min-width: 280px; }
+#place .menu-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 8px 6px; font-size: 11px; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; color: var(--vscode-descriptionForeground); border-bottom: 1px solid var(--vscode-panel-border, rgba(128,128,128,.2)); margin-bottom: 3px; }
+#place .menu-agent-hint { text-transform: none; letter-spacing: 0; font-weight: 500; padding: 1px 7px; border-radius: 999px; background: color-mix(in srgb, var(--violet) 16%, transparent); color: var(--vscode-foreground); max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#place .menu-item { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; border: 0; border-radius: 6px; background: transparent; color: inherit; text-align: left; cursor: pointer; }
+#place .menu-item:hover, #place .menu-item:focus-visible { background: var(--vscode-toolbar-hoverBackground, rgba(128,128,128,.16)); outline: none; }
+#place .menu-item.is-selected { background: color-mix(in srgb, var(--violet) 16%, transparent); }
+#place .menu-copy { display: flex; flex-direction: column; gap: 1px; flex: 1; min-width: 0; }
+#place .menu-title { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; line-height: 1.25; color: var(--vscode-foreground); }
+#place .menu-sub { font-size: 11px; line-height: 1.3; color: var(--vscode-descriptionForeground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#place .menu-item .check { width: 12px; height: 12px; flex: none; fill: none; stroke: var(--violet); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; opacity: 0; }
+#place .menu-item.is-selected .check { opacity: 1; }
+#place .menu-badge { display: inline-flex; align-items: center; padding: 0 6px; height: 16px; border-radius: 999px; font-size: 10.5px; font-weight: 600; background: color-mix(in srgb, var(--vscode-foreground) 12%, transparent); color: var(--vscode-foreground); flex: none; }
+#place .menu-badge.is-accent { background: color-mix(in srgb, var(--violet) 18%, transparent); color: var(--vscode-foreground); }
+#place .menu-badge.is-warn { background: color-mix(in srgb, #d97706 20%, transparent); color: #f59e0b; }
+@media (prefers-reduced-motion: reduce) { #place .combo-btn .chev { transition: none; } }
 #agents > #frame { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
 #cover { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 8px; background: var(--vscode-editor-background); color: var(--vscode-descriptionForeground); }
 #usage-pop { position: absolute; top: 8px; right: 8px; z-index: 20; width: min(420px, calc(100% - 16px)); max-height: calc(100% - 16px); display: flex; flex-direction: column; border-radius: 10px; border: 1px solid var(--vscode-panel-border, rgba(128,128,128,.35)); background: var(--vscode-sideBar-background, var(--vscode-editor-background)); box-shadow: 0 12px 32px rgba(0,0,0,.35); overflow: hidden; }
@@ -244,21 +298,46 @@ ${ASIDE_CSS}${AGENTS_CSS}${PLACES_CSS}</style>
 ${PLACES_SCRIPT}	const themes = new MutationObserver(() => { if (frame) { frame.node.contentWindow.postMessage({ type: 'cloudforge-agents-theme', ...theme() }, frame.origin); } });
 	themes.observe(document.body, { attributes: true, attributeFilter: ['class'] });
 	themes.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
+	let chosenAgent = '';
+	const closeMenus = () => {
+		for (const trigger of place.querySelectorAll('[data-drop-trigger]')) { trigger.setAttribute('aria-expanded', 'false'); }
+		for (const menu of place.querySelectorAll('.bar-menu')) { menu.hidden = true; }
+	};
+	const syncAgentSelection = () => {
+		const trigger = place.querySelector('[data-agent-pick]');
+		if (!trigger) { return; }
+		const options = [...place.querySelectorAll('[data-pick-agent]')];
+		if (!options.length) { return; }
+		const active = options.find(opt => opt.getAttribute('data-pick-agent') === chosenAgent) || options[0];
+		const id = active.getAttribute('data-pick-agent') || '';
+		const label = active.getAttribute('data-pick-label') || '';
+		chosenAgent = id;
+		trigger.setAttribute('data-agent-value', id);
+		const labelEl = trigger.querySelector('[data-agent-label]');
+		if (labelEl) { labelEl.textContent = label; }
+		const badgeEl = trigger.querySelector('.agent-badge');
+		if (badgeEl) { badgeEl.classList.toggle('is-cf', id === 'opencode2'); }
+		const hintEl = place.querySelector('[data-task-agent-hint]');
+		if (hintEl) { hintEl.textContent = label; }
+		for (const opt of options) {
+			const on = opt === active;
+			opt.classList.toggle('is-selected', on);
+			opt.setAttribute('aria-selected', String(on));
+		}
+	};
 	const pickedAgent = () => {
-		const el = document.querySelector('[data-agent-pick]');
-		return el instanceof HTMLSelectElement && el.value ? el.value : undefined;
+		const el = place.querySelector('[data-agent-pick]');
+		return (el && el.getAttribute('data-agent-value')) || chosenAgent || undefined;
 	};
 	document.body.addEventListener('change', e => {
 		if (!(e.target instanceof HTMLSelectElement)) { return; }
-		if (e.target.matches('[data-agent-task]')) {
-			const task = e.target.value;
-			e.target.selectedIndex = 0;
-			if (task) { vscode.postMessage({ type: 'agentsTask', text: task, agent: pickedAgent() }); }
-			return;
-		}
 		if (e.target.matches('[data-usage-session]') && e.target.value) {
 			vscode.postMessage({ type: 'agentsUsageSession', text: e.target.value });
 		}
+	});
+	window.addEventListener('blur', closeMenus);
+	document.addEventListener('pointerdown', e => {
+		if (!(e.target instanceof Element) || !e.target.closest('.bar-drop')) { closeMenus(); }
 	});
 	aside.addEventListener('click', e => {
 		const chart = e.target instanceof Element ? e.target.closest('[data-chart]') : null;
@@ -275,14 +354,48 @@ ${PLACES_SCRIPT}	const themes = new MutationObserver(() => { if (frame) { frame.
 		if (says) { says.textContent = bar ? bar.getAttribute('data-says') : says.getAttribute('data-usual'); }
 	});
 	document.addEventListener('keydown', e => {
-		if (e.key === 'Escape' && !usagePop.hidden) {
-			e.preventDefault();
-			vscode.postMessage({ type: 'action', action: 'agentsUsageClose' });
+		if (e.key === 'Escape') {
+			const anyMenu = place.querySelector('.bar-menu:not([hidden])');
+			if (anyMenu) { e.preventDefault(); closeMenus(); return; }
+			if (!usagePop.hidden) {
+				e.preventDefault();
+				vscode.postMessage({ type: 'action', action: 'agentsUsageClose' });
+			}
 		}
 	});
 	document.body.addEventListener('click', e => {
-		const target = e.target instanceof Element ? e.target.closest('[data-action]') : null;
-		if (target) { e.preventDefault(); vscode.postMessage({ type: 'action', action: target.getAttribute('data-action'), agent: pickedAgent() }); }
+		if (!(e.target instanceof Element)) { return; }
+		const trigger = e.target.closest('[data-drop-trigger]');
+		if (trigger) {
+			e.preventDefault();
+			const wrap = trigger.closest('.bar-drop');
+			const menu = wrap && wrap.querySelector('.bar-menu');
+			const wasOpen = menu && !menu.hidden;
+			closeMenus();
+			if (menu && !wasOpen) {
+				menu.hidden = false;
+				trigger.setAttribute('aria-expanded', 'true');
+			}
+			return;
+		}
+		const pick = e.target.closest('[data-pick-agent]');
+		if (pick) {
+			e.preventDefault();
+			chosenAgent = pick.getAttribute('data-pick-agent') || '';
+			syncAgentSelection();
+			closeMenus();
+			return;
+		}
+		const taskBtn = e.target.closest('[data-run-task]');
+		if (taskBtn) {
+			e.preventDefault();
+			const task = taskBtn.getAttribute('data-run-task');
+			closeMenus();
+			if (task) { vscode.postMessage({ type: 'agentsTask', text: task, agent: pickedAgent() }); }
+			return;
+		}
+		const target = e.target.closest('[data-action]');
+		if (target) { e.preventDefault(); closeMenus(); vscode.postMessage({ type: 'action', action: target.getAttribute('data-action'), agent: pickedAgent() }); }
 	});
 	window.addEventListener('message', event => {
 		const m = event.data;
@@ -299,7 +412,7 @@ ${PLACES_SCRIPT}	const themes = new MutationObserver(() => { if (frame) { frame.
 		}
 		if (m.type === 'agentsFrame') { openFrame(m); return; }
 		if (m.type !== 'agents') { return; }
-		if (m.place !== studio.place) { place.innerHTML = m.place; }
+		if (m.place !== studio.place) { place.innerHTML = m.place; syncAgentSelection(); }
 		if (m.html !== studio.html) {
 			const held = head.contains(document.activeElement) ? document.activeElement.getAttribute('data-action') : null;
 			head.innerHTML = m.html;

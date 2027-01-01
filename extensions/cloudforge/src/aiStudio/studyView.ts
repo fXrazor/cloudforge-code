@@ -29,23 +29,150 @@ function message(state: StudyState): string {
 
 // ----- start page
 
+const PROVIDER_LABELS: Readonly<Record<string, string>> = {
+	all: 'All clouds',
+	azure: 'Azure',
+	aws: 'AWS',
+	google: 'Google Cloud',
+	kubernetes: 'Kubernetes',
+	terraform: 'Terraform'
+};
+
+function providerLabel(id: string): string {
+	return PROVIDER_LABELS[id] ?? id.toUpperCase();
+}
+
+function certificationsSection(state: StudyState): ThreadPart | undefined {
+	if (!state.certifications.length) { return undefined; }
+	const activeProvider = state.certProvider ?? 'all';
+	const presentProviders = ['all', ...['azure', 'aws', 'google', 'kubernetes', 'terraform'].filter(p => state.certifications.some(c => c.provider === p))];
+	const filtered = state.certifications.filter(c => !c.retired && (activeProvider === 'all' || c.provider === activeProvider));
+	const bankCountByCert = new Map<string, number>();
+	for (const bank of state.banks) {
+		if (bank.certification) { bankCountByCert.set(bank.certification, (bankCountByCert.get(bank.certification) ?? 0) + 1); }
+	}
+	const pills = presentProviders.map(p => `<button type="button" class="chip" data-action="learningProvider" data-id="${escapeHtml(p)}" aria-pressed="${activeProvider === p}">${escapeHtml(providerLabel(p))}</button>`).join('');
+	const cards = filtered.map(cert => {
+		const isActive = state.profile.certification === cert.id;
+		const banksHere = bankCountByCert.get(cert.id) ?? 0;
+		const meta = [count(cert.domains.length, 'domain'), banksHere ? count(banksHere, 'bank') : 'Official guide'].join(' · ');
+		return `<article class="cert-card${isActive ? ' is-active' : ''}">
+			<div class="cert-card-top">
+				<span class="cert-provider prov-${escapeHtml(cert.provider)}">${escapeHtml(providerLabel(cert.provider))}</span>
+				<span class="cert-code">${escapeHtml(cert.code)}</span>
+				${isActive ? '<span class="cert-active-pill">Active</span>' : ''}
+			</div>
+			<button type="button" class="cert-title-btn" data-action="learningCert" data-id="${escapeHtml(cert.id)}">${escapeHtml(cert.name)}</button>
+			<span class="muted small">${escapeHtml(meta)}</span>
+			<div class="actions">
+				${button('learningCert', 'Open track', { id: cert.id, kind: 'primary' })}
+				${cert.url ? `<button type="button" class="link small" data-action="learningOpenUrl" data-id="${escapeHtml(cert.url)}" title="Open official study guide in your browser">Official guide ↗</button>` : ''}
+			</div>
+		</article>`;
+	}).join('');
+	return {
+		key: 'certs',
+		html: `<section class="cert-section">
+			<div class="section-head-row">
+				<div>
+					<h3>Cloud certifications &amp; learning tracks</h3>
+					<p class="muted small">Browse official Azure, AWS, Google Cloud, Kubernetes, and Terraform exam blueprints, links, and domain topics.</p>
+				</div>
+				<div class="chips" role="group" aria-label="Filter certifications by cloud">${pills}</div>
+			</div>
+			<div class="cert-grid">${cards}</div>
+		</section>`
+	};
+}
+
+function certScreen(state: StudyState, cert: Certification): ThreadPart[] {
+	const isActive = state.profile.certification === cert.id;
+	const matchingBanks = state.banks.filter(bank => bank.certification === cert.id);
+	const certProgress = state.progress.find(p => p.id === cert.id);
+	const domainByName = new Map((certProgress?.domains ?? []).map(d => [d.name, d]));
+	const domainsHtml = cert.domains.map(domain => {
+		const weightText = domain.min ? `${domain.min}${domain.max && domain.max !== domain.min ? `–${domain.max}` : ''}% of exam` : '';
+		const stats = domainByName.get(domain.name);
+		const statsHtml = stats && stats.tried > 0
+			? `<span class="muted small">${stats.known} of ${stats.questions} known · ${Math.round(stats.right / Math.max(1, stats.answers) * 100)}% right</span>`
+			: '';
+		const topics = (domain.topics ?? []).slice(0, 14).map(topic => `<button type="button" class="chip" data-action="tutorAskTopic" data-id="${escapeHtml(`${cert.code} — ${domain.name}: ${topic}`)}" title="Ask Study Tutor to teach ${escapeHtml(topic)}">${escapeHtml(topic)}</button>`).join('');
+		return `<article class="domain-card">
+			<div class="domain-card-head">
+				<div>
+					<strong>${escapeHtml(domain.name)}</strong>
+					${weightText ? `<span class="domain-weight">${escapeHtml(weightText)}</span>` : ''}
+					${statsHtml}
+				</div>
+				<button type="button" class="chip" data-action="tutorAskTopic" data-id="${escapeHtml(`${cert.code} domain: ${domain.name}`)}">Teach with Tutor</button>
+			</div>
+			${topics ? `<div class="chips">${topics}</div>` : ''}
+		</article>`;
+	}).join('');
+
+	const banksHtml = matchingBanks.length
+		? `<div class="cards">${matchingBanks.map(b => bankCard(b, state.certifications)).join('')}</div>`
+		: `<p class="muted">No imported question banks linked to ${escapeHtml(cert.code)} yet. Import a PDF, notes, or paste questions — CloudForge automatically detects ${escapeHtml(cert.code)} domains.</p>`;
+
+	return [
+		{
+			key: 'cert-head',
+			html: `<section class="cert-hero">
+				<div class="cert-card-top">
+					<span class="cert-provider prov-${escapeHtml(cert.provider)}">${escapeHtml(providerLabel(cert.provider))}</span>
+					<span class="cert-code">${escapeHtml(cert.code)}</span>
+					${cert.objectives ? `<span class="muted small">Exam guide ${escapeHtml(cert.objectives)}</span>` : ''}
+				</div>
+				<h2>${escapeHtml(cert.name)}</h2>
+				<div class="actions">
+					${cert.url ? `<button type="button" class="primary" data-action="learningOpenUrl" data-id="${escapeHtml(cert.url)}">Open Official Study Guide ↗</button>` : ''}
+					${isActive ? '<span class="cert-active-pill">Active study track</span>' : button('learningSetCert', 'Set as active track', { id: cert.id })}
+					${button('studyImport', 'Import PDF / Notes…')}
+					${button('studyPaste', 'Paste questions')}
+					<button type="button" class="plain" data-action="tutorAskTopic" data-id="${escapeHtml(`${cert.code} (${cert.name}) overview & study plan`)}">Ask Study Tutor</button>
+				</div>
+			</section>`
+		},
+		{
+			key: 'cert-domains',
+			html: `<section><h3>Exam domains &amp; clickable study topics</h3><p class="muted small">Click any domain or topic chip to open the Study Tutor beside you with a focused explanation or scenario.</p><div class="domain-list">${domainsHtml}</div></section>`
+		},
+		{
+			key: 'cert-banks',
+			html: `<section><h3>Your ${escapeHtml(cert.code)} question banks</h3>${banksHtml}</section>`
+		}
+	];
+}
+
 function home(state: StudyState): ThreadPart[] {
 	const open = state.sessions.filter(session => !session.finishedAt).slice(0, 3);
 	const finished = state.sessions.filter(session => session.finishedAt && session.result?.marked).slice(0, 6);
 	const weak = weakDomains(state.progress);
 	const certification = certificationName(state.certifications, state.profile.certification);
 	const about = [certification, state.profile.goal === 'exam' ? 'for the exam' : state.profile.goal === 'work' ? 'for work' : '', state.profile.hints === true ? 'hints first' : ''].filter(part => part).join(', ');
+	const activeCertCount = state.certifications.filter(c => !c.retired).length;
+	const summaryTiles = `<div class="dash-stats">
+		<div class="stat-tile"><span class="stat-val">${state.banks.length}</span><span class="stat-lbl">Question banks</span></div>
+		<div class="stat-tile"><span class="stat-val">${state.scenarios?.length ?? 0}</span><span class="stat-lbl">Canvas scenarios</span></div>
+		<div class="stat-tile"><span class="stat-val">${activeCertCount}</span><span class="stat-lbl">Cloud cert tracks</span></div>
+		<button type="button" class="stat-tile is-btn" data-action="configureModels" title="Manage AI models in Agent settings"><span class="stat-val is-model">${escapeHtml(state.model ? state.model : 'Not connected')}</span><span class="stat-lbl">Study Tutor model</span></button>
+	</div>`;
+	const legacyNotice = state.oldBanks > 0
+		? `<div class="notice"><span>Found ${count(state.oldBanks, 'legacy sample bank')} from an earlier CloudForge preview.</span> ${button('studyRemoveOld', 'Remove legacy sample data')}</div>`
+		: '';
 	const parts: ThreadPart[] = [{
-		key: 'intro', html: `<h2>Learning Studio</h2><p class="muted">${about ? `Studying: ${escapeHtml(about)}. ${button('studyProfile', 'Change', { kind: 'link' })}` : `Import your PDFs, exam banks, or study notes, search every question locally, and turn any question into an interactive Clue Map on the canvas. ${button('studyProfile', 'Set study profile', { kind: 'link' })}`}</p>`
-			+ `<div class="actions">${button('studyImport', 'Import a PDF or notes…', { kind: 'primary', title: 'Pure-Rust PDF + offline Windows OCR + opt-in Vision exhibit rescue. Also supports Markdown, text, CSV, or JSON.' })}${button('studyPaste', 'Paste questions')}</div>`
+		key: 'intro', html: `<div class="dash-hero"><div><h2>Learning Studio</h2><p class="muted">${about ? `Active track: ${escapeHtml(about)}. ${button('studyProfile', 'Change profile', { kind: 'link' })}` : `Multi-cloud exam prep, official certification guides, isolated canvas labs, and your built-in Study Tutor. ${button('studyProfile', 'Set study profile', { kind: 'link' })}`}</p></div>`
+			+ `<div class="actions">${button('studyImport', 'Import PDF or notes…', { kind: 'primary', title: 'Pure-Rust PDF + offline Windows OCR + opt-in Vision exhibit rescue. Also supports Markdown, text, CSV, or JSON.' })}${button('studyPaste', 'Paste questions')}<button type="button" class="plain" data-action="tutorToggle">Study Tutor chat</button></div></div>${summaryTiles}${legacyNotice}`
 	}];
 	parts.push(searchSection(state));
+	const certsPart = certificationsSection(state);
+	if (certsPart) { parts.push(certsPart); }
 	if (open.length) {
 		parts.push({ key: 'open', html: `<section><h3>Go on where you were</h3>${open.map(session => `<div class="line"><div><strong>${escapeHtml(session.title)}</strong><span class="muted">${MODE_TEXT[session.mode].name}, ${session.answered} of ${session.questions} answered</span></div>${button('studyResume', 'Continue', { id: session.id })}</div>`).join('')}</section>` });
 	}
 	parts.push({
 		key: 'banks', html: `<section><h3>Your question banks</h3>${state.banks.length ? `<div class="cards">${state.banks.map(bank => bankCard(bank, state.certifications)).join('')}</div>`
-			: '<p class="muted">No question banks yet. Import a PDF, exam bank, or your own notes above — or paste any question to start.</p>'}</section>`
+			: '<p class="muted">No question banks yet. Import a PDF, exam bank, or your own notes above — or click any certification track to study with the Tutor.</p>'}</section>`
 	});
 	if (state.scenarios?.length) {
 		parts.push({
@@ -186,7 +313,7 @@ function review(state: StudyState, draft: Draft): ThreadPart[] {
 	];
 	const bank = state.banks.find(bank => bank.id === draft.bankId);
 	const guess = draft.certification;
-	const write = draft.passages ? `<h3>Write new questions from it</h3><p class="muted">${state.model ? `${escapeHtml(state.model)} reads parts of the document and writes questions about them. Each answer has the sentence and the page it comes from.` : 'A model can read parts of the document and write questions about them. Connect one first.'}</p><div class="pair">${countAndLevel()}</div><div class="actions">${state.model ? button('studyWriteFrom', 'Write questions', { kind: questions.length ? undefined : 'primary', off: !!state.busy }) : '<button type="button" data-action="configureModels">Connect a model</button>'}${questions.length ? '' : button('studyHome', 'Cancel')}</div>` : '';
+	const write = draft.passages ? `<h3>Write new questions from it</h3><p class="muted">${state.model ? `${escapeHtml(state.model)} reads parts of the document and writes questions about them. Each answer has the sentence and the page it comes from.` : 'A model can read parts of the document and write questions about them. Connect one first.'}</p><div class="pair">${countAndLevel()}</div><div class="actions">${state.model ? button('studyWriteFrom', 'Write questions', { kind: questions.length ? undefined : 'primary', off: !!state.busy }) : '<button type="button" class="plain" data-action="configureModels">Connect a model</button>'}${questions.length ? '' : button('studyHome', 'Cancel')}</div>` : '';
 	const naming = select('certification', 'Certification', [['', 'None, or something else'], ...state.certifications.map(c => [c.id, `${c.code}: ${c.name}`] as const)], bank?.certification ?? guess?.id ?? state.profile.certification ?? '', guess && !bank ? `Suggested from the document (${guess.confidence}% sure). Change it if that is wrong.` : 'It sorts the questions into the domains of the exam.')
 		+ (bank ? `<input type="hidden" data-field="bank" value="${escapeHtml(bank.id)}"><p>They are added to <strong>${escapeHtml(bank.name)}</strong>.</p>` : `<label class="field"><span>Name</span><input id="study-name" data-field="name" maxlength="120" value="${escapeHtml(draft.document.replace(/\.(pdf|txt|md|markdown|csv|json)$/i, ''))}"></label>`);
 	if (!questions.length) {
@@ -285,6 +412,15 @@ export function renderStudy(state: StudyState): StudyPage {
 				}]
 				: [];
 			parts.push({ key: 'message', html: say }, ...home(state), ...savedScenarioPart);
+			break;
+		}
+		case 'cert': {
+			const cert = state.certifications.find(c => c.id === screen.certificationId);
+			if (cert) {
+				parts.push(bar(`${cert.code} · ${cert.name}`), { key: 'message', html: say }, ...certScreen(state, cert));
+			} else {
+				parts.push({ key: 'message', html: say }, ...home(state));
+			}
 			break;
 		}
 		case 'profile': parts.push(bar('Study profile'), { key: 'message', html: say }, ...profile(state)); break;

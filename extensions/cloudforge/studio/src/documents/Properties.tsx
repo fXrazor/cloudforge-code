@@ -45,7 +45,12 @@ function PropertyDate({ label, value, locked, save }: { label: string; value: st
 
 	useEffect(() => {
 		if (!open) { return undefined; }
-		const outside = (event: PointerEvent) => { if (!(event.target as HTMLElement).closest('.page-date, .property-date-btn')) { setOpen(null); } };
+		const row = button.current?.closest<HTMLElement>('.property-row-date');
+		const outside = (event: PointerEvent) => {
+			const target = event.target as HTMLElement | null;
+			if (!target || target.closest('.page-date') || button.current?.contains(target) || row?.contains(target)) { return; }
+			setOpen(null);
+		};
 		document.addEventListener('pointerdown', outside);
 		return () => document.removeEventListener('pointerdown', outside);
 	}, [open]);
@@ -53,12 +58,16 @@ function PropertyDate({ label, value, locked, save }: { label: string; value: st
 	const toggle = () => {
 		if (locked) { return; }
 		if (open) { setOpen(null); return; }
-		const rect = button.current!.getBoundingClientRect();
-		const width = 456; const height = 340;
-		const left = Math.max(12, Math.min(rect.left, window.innerWidth - width - 12));
-		const top = rect.bottom + height + 12 < window.innerHeight ? rect.bottom + 6 : Math.max(12, rect.top - height - 6);
+		const btnRect = button.current!.getBoundingClientRect();
+		const rowRect = button.current?.closest<HTMLElement>('.property-row-date')?.getBoundingClientRect();
+		const width = 478; const height = 340;
+		const anchorLeft = rowRect ? rowRect.left : btnRect.left;
+		const left = Math.max(12, Math.min(anchorLeft, window.innerWidth - width - 12));
+		const top = btnRect.bottom + height + 12 < window.innerHeight ? btnRect.bottom + 6 : Math.max(12, btnRect.top - height - 6);
 		setOpen({ left, top });
 	};
+
+	const portalHost = button.current?.closest('.studio') ?? document.body;
 
 	return <>
 		<button ref={button} type="button" className={'property-date-btn' + (shown ? '' : ' is-empty')} aria-label={label} aria-haspopup="dialog" aria-expanded={!!open} disabled={locked} onClick={toggle}>
@@ -69,11 +78,11 @@ function PropertyDate({ label, value, locked, save }: { label: string; value: st
 			allowRange={false}
 			allowTime={false}
 			allowClear={!!shown}
-			style={{ position: 'fixed', left: open.left, top: open.top, zIndex: 40 }}
+			style={{ position: 'fixed', left: open.left, top: open.top, zIndex: 1000 }}
 			onConfirm={result => { setOpen(null); save(result.ymd); }}
 			onClear={() => { setOpen(null); save(''); }}
 			onCancel={() => setOpen(null)}
-		/>, document.body)}
+		/>, portalHost)}
 	</>;
 }
 
@@ -93,8 +102,22 @@ export function PageProperties({ type, path, properties, save, locked }: { type:
 	const seen = useRef(new Set<string>()); for (const row of rows) { if (filled(row) || added.includes(row.key.toLowerCase())) { seen.current.add(row.key.toLowerCase()); } } const without = rows.filter(row => !seen.current.has(row.key.toLowerCase())).length; // The number of a note stands above its title and does not change.
 	const listed = type === 'permanent' && numbered.current ? rows.filter(row => row.key.toLowerCase() !== 'id') : rows; const shown = look.empty ? listed : listed.filter(row => seen.current.has(row.key.toLowerCase()));
 	const others = propertyDefinitions.filter(item => !has(item.key) && !expected.includes(item.key)); const name = (raw: string) => { setNaming(false); const key = raw.trim().replace(/[^\p{L}\p{N}_ .-]/gu, '').replace(/^[ .-]+/, '').slice(0, 60); if (key) { setAdded([...added, key.toLowerCase()]); } };
-	return <dl className="page-properties">{shown.map(row => { const { value } = row as PageProperty; const definition = definitionOf(row.key, value, type); const rich = has(row.key.toLowerCase()) && value === undefined; return <div key={row.key.toLowerCase()}>
-		<dt>{icons[definition.kind]}<span title={definition.label}>{definition.label}</span></dt><dd>{rich ? <small title="This value is richer than one line. Change it in the text.">Kept as written</small> : <PropertyField name={row.key} value={value} type={type} path={path} locked={locked} save={next => save(row.key, next)}/>}</dd></div>; })}
+	return <dl className="page-properties">{shown.map(row => {
+		const { value } = row as PageProperty;
+		const definition = definitionOf(row.key, value, type);
+		const rich = has(row.key.toLowerCase()) && value === undefined;
+		const isDateRow = definition.kind === 'date' && !rich && !locked;
+		return <div
+			key={row.key.toLowerCase()}
+			className={isDateRow ? 'property-row-date' : undefined}
+			onClick={isDateRow ? event => {
+				if ((event.target as HTMLElement).closest('.page-date, .property-date-btn')) { return; }
+				event.currentTarget.querySelector<HTMLButtonElement>('.property-date-btn')?.click();
+			} : undefined}
+		>
+			<dt>{icons[definition.kind]}<span title={definition.label}>{definition.label}</span></dt><dd>{rich ? <small title="This value is richer than one line. Change it in the text.">Kept as written</small> : <PropertyField name={row.key} value={value} type={type} path={path} locked={locked} save={next => save(row.key, next)}/>}</dd>
+		</div>;
+	})}
 		{(!locked || without > 0) && <div className="property-add">{without > 0 && <button type="button" className="property-more" aria-expanded={look.empty} onClick={() => changeLook({ empty: !look.empty })}><ChevronRight size={13}/>{look.empty ? 'Hide empty' : without + ' empty'}</button>}{locked ? null : naming ? <input autoFocus aria-label="Name of the property" placeholder="Name of the property" maxLength={60} onKeyDown={event => { if (event.key === 'Enter') { name(event.currentTarget.value); } else if (event.key === 'Escape') { setNaming(false); event.stopPropagation(); } }} onBlur={event => name(event.target.value)}/> : <><Plus size={13} aria-hidden="true"/><select aria-label="Add a property" value="" onChange={event => { if (event.target.value === '+') { setNaming(true); } else { setAdded([...added, event.target.value]); } }}><option value="" disabled>Add a property</option>{others.map(item => <option key={item.key} value={item.key}>{item.label}</option>)}<option value="+">Another name…</option></select></>}</div>}
 	</dl>;
 }

@@ -58,6 +58,93 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
 .search-hit { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 9px 12px; border: 1px solid var(--vscode-panel-border); border-radius: 6px; margin-top: 8px; background: color-mix(in srgb, var(--vscode-foreground) 2%, transparent); }
 .search-hit-body { flex: 1; min-width: 0; }
 .search-hit-body strong { display: block; margin-bottom: 2px; }
+
+/* Upgraded Multi-Cloud Learning Dashboard */
+.dash-hero { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px 16px; flex-wrap: wrap; margin-bottom: 14px; }
+.dash-hero h2 { margin: 0 0 4px; font-size: 20px; letter-spacing: -0.01em; }
+.dash-hero p { margin: 0; }
+.dash-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 14px; }
+.stat-tile { display: flex; flex-direction: column; gap: 3px; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--vscode-panel-border, var(--vscode-widget-border)); background: color-mix(in srgb, var(--vscode-foreground) 2.5%, var(--vscode-editor-background)); text-align: left; min-width: 0; }
+.stat-tile.is-btn { cursor: pointer; color: var(--vscode-foreground); transition: border-color 120ms ease, background 120ms ease; }
+.stat-tile.is-btn:hover { border-color: color-mix(in srgb, var(--violet) 70%, var(--vscode-panel-border)); background: color-mix(in srgb, var(--violet) 8%, var(--vscode-editor-background)); }
+.stat-val { font-size: 20px; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.stat-val.is-model { font-size: 13px; font-weight: 600; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.stat-lbl { font-size: 11px; color: var(--vscode-descriptionForeground); }
+
+.cert-section { margin-top: 16px; }
+.section-head-row { display: flex; justify-content: space-between; align-items: flex-end; gap: 10px 16px; flex-wrap: wrap; margin-bottom: 10px; }
+.section-head-row h3 { margin: 0 0 2px; }
+.section-head-row p { margin: 0; }
+.cert-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(235px, 1fr)); gap: 10px; }
+.cert-card { display: flex; flex-direction: column; gap: 6px; padding: 12px 13px; border-radius: 8px; border: 1px solid var(--vscode-panel-border, var(--vscode-widget-border)); background: color-mix(in srgb, var(--vscode-foreground) 2.5%, var(--vscode-editor-background)); transition: border-color 120ms ease, background 120ms ease; min-width: 0; }
+.cert-card:hover { border-color: color-mix(in srgb, var(--violet) 65%, var(--vscode-panel-border)); }
+.cert-card.is-active { border-color: var(--violet); background: color-mix(in srgb, var(--violet) 7%, var(--vscode-editor-background)); }
+.cert-card-top { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.cert-provider { font-size: 10.5px; font-weight: 600; letter-spacing: .02em; padding: 2px 7px; border-radius: 99px; border: 1px solid transparent; }
+.prov-azure { color: #38BDF8; background: rgba(14, 165, 233, 0.14); border-color: rgba(56, 189, 248, 0.35); }
+.prov-aws { color: #FB923C; background: rgba(249, 115, 22, 0.14); border-color: rgba(251, 146, 60, 0.35); }
+.prov-google { color: #34D399; background: rgba(16, 185, 129, 0.14); border-color: rgba(52, 211, 153, 0.35); }
+.prov-kubernetes { color: #60A5FA; background: rgba(59, 130, 246, 0.14); border-color: rgba(96, 165, 250, 0.35); }
+.prov-terraform { color: #A78BFA; background: rgba(139, 92, 246, 0.16); border-color: rgba(167, 139, 250, 0.4); }
+body.vscode-light .prov-azure { color: #0369A1; }
+body.vscode-light .prov-aws { color: #C2410C; }
+body.vscode-light .prov-google { color: #047857; }
+body.vscode-light .prov-kubernetes { color: #1D4ED8; }
+body.vscode-light .prov-terraform { color: #6D28D9; }
+.cert-code { font-family: var(--vscode-editor-font-family); font-size: 11px; font-weight: 700; color: var(--vscode-foreground); }
+.cert-active-pill { font-size: 10.5px; font-weight: 600; padding: 2px 8px; border-radius: 99px; background: color-mix(in srgb, var(--violet) 22%, transparent); color: var(--violet); }
+.cert-card-top .cert-active-pill { margin-left: auto; }
+.cert-title-btn { background: none; border: 0; padding: 0; text-align: left; font-weight: 600; font-size: 13.5px; line-height: 1.35; color: var(--vscode-foreground); cursor: pointer; }
+.cert-title-btn:hover { color: var(--violet); }
+.cert-card .actions { margin-top: auto; padding-top: 6px; justify-content: space-between; }
+
+.cert-hero { padding: 14px 16px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--violet) 35%, var(--vscode-panel-border)); background: color-mix(in srgb, var(--violet) 5%, var(--vscode-editor-background)); margin-bottom: 14px; }
+.cert-hero h2 { margin: 6px 0 10px; }
+.domain-list { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; }
+.domain-card { border: 1px solid var(--vscode-panel-border, var(--vscode-widget-border)); border-radius: 8px; padding: 11px 13px; background: color-mix(in srgb, var(--vscode-foreground) 2%, var(--vscode-editor-background)); }
+.domain-card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
+.domain-weight { display: inline-block; margin-left: 8px; font-size: 11px; padding: 1px 7px; border-radius: 99px; border: 1px solid color-mix(in srgb, var(--violet) 40%, var(--vscode-panel-border)); color: var(--vscode-descriptionForeground); }
+
+/* Dedicated Built-In Learning Studio Study Tutor Pane */
+.grip[data-grip="tutor"][hidden] { display: none !important; }
+.tutor-pane { flex: none; width: var(--tutor, 360px); max-width: 48vw; min-width: 280px; display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--vscode-panel-border, var(--vscode-widget-border)); background: var(--vscode-sideBar-background, var(--vscode-editor-background)); }
+.tutor-pane[hidden] { display: none !important; }
+.tutor-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px 6px; }
+.tutor-title { display: flex; flex-direction: column; min-width: 0; }
+.tutor-title strong { font-size: 13px; }
+.tutor-ctx { font-size: 11px; color: var(--vscode-descriptionForeground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tutor-head-actions { display: flex; align-items: center; gap: 4px; flex: none; }
+.tutor-icon-btn { background: transparent; border: 1px solid transparent; color: var(--vscode-descriptionForeground); padding: 2px 7px; font-size: 12px; border-radius: 4px; }
+.tutor-icon-btn:hover { color: var(--vscode-foreground); background: var(--vscode-list-hoverBackground); border-color: var(--vscode-panel-border); }
+.tutor-model-row { flex: none; padding: 0 12px 9px; border-bottom: 1px solid var(--vscode-panel-border, var(--vscode-widget-border)); }
+.tutor-model-pill { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 3px 9px; border-radius: 99px; font-size: 11px; background: color-mix(in srgb, var(--vscode-foreground) 5%, transparent); color: var(--vscode-foreground); border: 1px solid var(--vscode-panel-border, var(--vscode-widget-border)); }
+.tutor-model-pill:hover { border-color: var(--violet); }
+.tutor-model-pill span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tutor-model-pill.is-off { border-color: var(--vscode-editorWarning-foreground); }
+.tutor-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--vscode-editorWarning-foreground); }
+.tutor-dot.is-on { background: #22C55E; }
+.tutor-messages { flex: 1; min-height: 0; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.tutor-empty { padding: 8px 4px; display: flex; flex-direction: column; gap: 8px; }
+.tutor-empty p { margin: 0; line-height: 1.45; }
+.tutor-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.tutor-chips-compact { margin-bottom: 6px; }
+.tutor-msg { border-radius: 8px; padding: 9px 11px; font-size: 12.5px; line-height: 1.5; border: 1px solid var(--vscode-panel-border, var(--vscode-widget-border)); overflow-wrap: anywhere; }
+.tutor-msg.is-user { background: color-mix(in srgb, var(--violet) 12%, var(--vscode-editor-background)); border-color: color-mix(in srgb, var(--violet) 38%, var(--vscode-panel-border)); align-self: flex-end; max-width: 92%; }
+.tutor-msg.is-assistant { background: var(--vscode-editor-background); }
+.tutor-msg-role { font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--vscode-descriptionForeground); margin-bottom: 4px; }
+.tutor-msg-body p { margin: 0 0 6px; }
+.tutor-msg-body p:last-child { margin-bottom: 0; }
+.tutor-msg-body ul, .tutor-msg-body ol { margin: 4px 0 6px; padding-left: 18px; }
+.tutor-msg-body pre { margin: 6px 0; padding: 8px 10px; border-radius: 5px; background: var(--vscode-textCodeBlock-background); overflow-x: auto; font-size: 11.5px; }
+.tutor-msg-body table { width: 100%; border-collapse: collapse; margin: 6px 0; font-size: 11.5px; }
+.tutor-msg-body th, .tutor-msg-body td { padding: 5px 7px; border: 1px solid var(--vscode-panel-border); text-align: left; }
+.tutor-busy { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--vscode-descriptionForeground); padding: 4px 2px; }
+.tutor-err { margin: 2px 0 0; }
+.tutor-compose { flex: none; padding: 9px 12px 12px; border-top: 1px solid var(--vscode-panel-border, var(--vscode-widget-border)); background: var(--vscode-sideBar-background, var(--vscode-editor-background)); }
+.tutor-input-wrap { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--vscode-input-border, var(--vscode-panel-border)); border-radius: 8px; padding: 7px 9px; background: var(--vscode-input-background); }
+.tutor-input-wrap:focus-within { border-color: var(--violet); }
+#tutor-input { width: 100%; resize: none; border: 0; outline: none; background: transparent; color: var(--vscode-input-foreground); font-family: var(--vscode-font-family); font-size: 12.5px; line-height: 1.4; min-height: 44px; max-height: 160px; }
+.tutor-send-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 @media (min-width: 1040px) {
 	#studyMain:has([data-part="scenario"]) {
 		display: grid;
@@ -75,7 +162,11 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
 
 const DASHBOARD_HTML = STUDY_HTML
 	.replace(' hidden', '')
-	.replace(/<div class="grip" data-grip="tutor"[\s\S]*?<\/div>/, '');
+	.replace(/<div class="grip" data-grip="tutor"[\s\S]*?<\/div>/, '')
+	.replace(
+		'<main id="studyMain" tabindex="-1"></main>',
+		'<main id="studyMain" tabindex="-1"></main>\n\t\t<div class="grip" data-grip="tutor" role="separator" aria-orientation="vertical" aria-label="Width of the Study Tutor chat" tabindex="0" hidden></div>\n\t\t<aside id="tutorPane" class="tutor-pane" aria-label="Study Tutor chat" hidden></aside>'
+	);
 
 export function buildLearningDashboardHtml(nonce: string, cspSource: string): string {
 	return `<!DOCTYPE html>
@@ -98,6 +189,8 @@ ${DASHBOARD_HTML}
 	const studyBar = document.getElementById('studyBar');
 	const studyList = document.getElementById('studyList');
 	const studyMain = document.getElementById('studyMain');
+	const tutorPane = document.getElementById('tutorPane');
+	const tutorGrip = document.querySelector('.grip[data-grip="tutor"]');
 
 	const act = (action, id, fields, value, answer) => {
 		vscode.postMessage({ type: 'action', action, id, fields, value, answer });
@@ -136,11 +229,15 @@ ${DASHBOARD_HTML}
 		};
 	}
 
-	// Resizable question list column.
-	const widths = { list: 240, ...(saved.widths || {}) };
+	// Resizable question list and Study Tutor columns.
+	const widths = { list: 240, tutor: 360, ...(saved.widths || {}) };
 	function setListWidth(value) {
 		widths.list = Math.round(Math.min(Math.max(value, 160), Math.min(420, innerWidth * 0.45)));
 		document.body.style.setProperty('--list', widths.list + 'px');
+	}
+	function setTutorWidth(value) {
+		widths.tutor = Math.round(Math.min(Math.max(value, 280), Math.min(560, innerWidth * 0.48)));
+		document.body.style.setProperty('--tutor', widths.tutor + 'px');
 	}
 	const listGrip = document.querySelector('.grip[data-grip="list"]');
 	if (listGrip) {
@@ -160,6 +257,25 @@ ${DASHBOARD_HTML}
 		listGrip.addEventListener('keydown', e => {
 			const step = e.key === 'ArrowRight' ? 16 : e.key === 'ArrowLeft' ? -16 : 0;
 			if (step) { e.preventDefault(); setListWidth(widths.list + step); remember({ widths }); }
+		});
+	}
+	if (tutorGrip) {
+		setTutorWidth(Number(widths.tutor) || 360);
+		tutorGrip.addEventListener('pointerdown', e => {
+			tutorGrip.setPointerCapture(e.pointerId);
+			tutorGrip.classList.add('held');
+			const from = e.clientX, was = widths.tutor;
+			const move = ev => setTutorWidth(was - (ev.clientX - from));
+			tutorGrip.addEventListener('pointermove', move);
+			tutorGrip.addEventListener('lostpointercapture', () => {
+				tutorGrip.removeEventListener('pointermove', move);
+				tutorGrip.classList.remove('held');
+				remember({ widths });
+			}, { once: true });
+		});
+		tutorGrip.addEventListener('keydown', e => {
+			const step = e.key === 'ArrowLeft' ? 16 : e.key === 'ArrowRight' ? -16 : 0;
+			if (step) { e.preventDefault(); setTutorWidth(widths.tutor + step); remember({ widths }); }
 		});
 	}
 
@@ -261,11 +377,33 @@ ${DASHBOARD_HTML}
 		dragged = undefined;
 	});
 
+	function sendTutorDraft() {
+		const input = tutorPane && tutorPane.querySelector('#tutor-input');
+		if (!input || input.disabled) { return; }
+		const text = input.value.trim();
+		if (!text) { return; }
+		input.value = '';
+		vscode.postMessage({ type: 'tutorSend', text });
+	}
+
+	if (tutorPane) {
+		tutorPane.addEventListener('keydown', e => {
+			if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.target && e.target.id === 'tutor-input') {
+				e.preventDefault();
+				sendTutorDraft();
+			}
+		});
+	}
+
 	document.body.addEventListener('click', e => {
 		const btn = e.target instanceof Element ? e.target.closest('button[data-action]') : null;
 		if (!btn || btn.disabled) { return; }
 		e.preventDefault();
 		const action = btn.dataset.action;
+		if (action === 'tutorSend') {
+			sendTutorDraft();
+			return;
+		}
 		if (action === 'studySubmit') {
 			clearTimeout(typing);
 			act(action, undefined, picked());
@@ -311,10 +449,47 @@ ${DASHBOARD_HTML}
 		}
 	}
 
+	let lastTutorCount = 0;
+	function drawTutor(next) {
+		if (!tutorPane || !next) { return; }
+		const open = Boolean(next.open);
+		tutorPane.hidden = !open;
+		if (tutorGrip) { tutorGrip.hidden = !open; }
+		if (!open || typeof next.html !== 'string') { return; }
+		const prevInput = tutorPane.querySelector('#tutor-input');
+		const wasFocused = prevInput && document.activeElement === prevInput;
+		const draft = prevInput ? [prevInput.value, prevInput.selectionStart, prevInput.selectionEnd] : undefined;
+		const prevList = tutorPane.querySelector('#tutorMessages');
+		const prevScroll = prevList ? prevList.scrollTop : 0;
+		const atBottom = !prevList || (prevList.scrollHeight - prevList.scrollTop - prevList.clientHeight) < 40;
+		tutorPane.innerHTML = next.html;
+		const nextInput = tutorPane.querySelector('#tutor-input');
+		if (nextInput && draft && draft[0]) {
+			nextInput.value = draft[0];
+			if (wasFocused && !nextInput.disabled) {
+				nextInput.setSelectionRange(draft[1], draft[2]);
+				nextInput.focus({ preventScroll: true });
+			}
+		} else if (wasFocused && nextInput && !nextInput.disabled) {
+			nextInput.focus({ preventScroll: true });
+		}
+		const nextList = tutorPane.querySelector('#tutorMessages');
+		if (nextList) {
+			const count = Number(next.count || 0);
+			if (count !== lastTutorCount || next.busy || atBottom) {
+				nextList.scrollTop = nextList.scrollHeight;
+			} else {
+				nextList.scrollTop = prevScroll;
+			}
+			lastTutorCount = count;
+		}
+	}
+
 	window.addEventListener('message', event => {
 		const m = event.data;
 		if (!m) { return; }
 		if (m.study) { drawStudy(m.study); }
+		if (m.tutor) { drawTutor(m.tutor); }
 	});
 
 	vscode.postMessage({ type: 'ready' });

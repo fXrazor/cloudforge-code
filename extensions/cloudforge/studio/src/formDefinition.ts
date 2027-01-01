@@ -7,7 +7,7 @@ import { schemaKey } from './liveSchema.ts';
 import type { Architecture, Resource, ResourceBlock } from './model.ts';
 import { getDataDef, getDef, type AttrDef } from './cloudlab-core/catalog/index.ts';
 import { resourceDefinition } from './fixture.ts';
-import { bindingKey, bindingTarget, fieldDefinition, fieldTargetPath, resourceRefBindingIssue, variableBindingIssue, hasRefBinding } from './fieldBindings.ts';
+import { bindingKey, bindingTarget, fieldDefinition, fieldPath, fieldTargetPath, resourceRefBindingIssue, variableBindingIssue, hasRefBinding, type FieldTarget } from './fieldBindings.ts';
 import { inheritedReference } from './resourceHierarchy.ts';
 import { liveSchemaAttributes, liveSchemaBlocks, type LiveSchemaMap } from './liveSchema.ts';
 import { dynamicBlockConfigured, extraFieldValue, setOnlyInFile } from './additionalTerraform.ts';
@@ -80,6 +80,45 @@ export function fieldIssue(value: string, attribute?: AttrDef): string | undefin
 	return undefined;
 }
 
+/**
+ * Resolves the setting key(s) on `resource` that map to Terraform attribute `attrName` via
+ * `fieldTargetPath` (for example `'Size'` -> `'size'`, `'Tier'` -> `'account_tier'`,
+ * `'Address space'` -> `'address_space'`), including variable and resource-reference bindings.
+ */
+export function settingStateForAttribute(resource: Resource, attrName: string): { readonly name: string; readonly value: string; readonly bound: boolean; readonly hasExtra: boolean } {
+	const names = new Set<string>([attrName]);
+	for (const name of Object.keys(resource.settings)) {
+		if (fieldTargetPath(resource, { kind: 'setting', name }).join('.') === attrName) { names.add(name); }
+	}
+	for (const key of [...Object.keys(resource.fieldBindings ?? {}), ...Object.keys(resource.resourceRefs ?? {})]) {
+		const target = bindingTarget(key);
+		if (target?.kind === 'setting' && fieldTargetPath(resource, target).join('.') === attrName) { names.add(target.name); }
+	}
+	let bound = false;
+	let hasExtra = false;
+	let chosenName = attrName;
+	let chosenValue = resource.settings[attrName] ?? '';
+	for (const name of names) {
+		const target: FieldTarget = { kind: 'setting', name };
+		const key = bindingKey(target);
+		if (resource.fieldBindings?.[key] || hasRefBinding(resource.resourceRefs?.[key])) { bound = true; chosenName = name; }
+		if (extraFieldValue(resource, target) !== undefined) { hasExtra = true; }
+		const val = resource.settings[name];
+		if (val !== undefined && val.trim() !== '' && !chosenValue.trim()) {
+			chosenName = name;
+			chosenValue = val;
+		}
+	}
+	return { name: chosenName, value: chosenValue, bound, hasExtra };
+}
+
+function normalizeFormValue(resource: Resource, raw: string, field: AttrDef): string {
+	let value = raw;
+	if (!resource.catalogue && field.type === 'list' && value && !value.startsWith('[')) { value = JSON.stringify([value]); }
+	if (field.type === 'bool' && ['Enabled', 'Disabled'].includes(value)) { value = value === 'Enabled' ? 'true' : 'false'; }
+	return value;
+}
+
 export function resourceFormIssues(resource: Resource, variables?: import('./variables.ts').VariableDefinition[], architecture?: Architecture, liveSchemas?: LiveSchemaMap): string[] {
 	const issues: string[] = [];
 	const module = moduleFor(resource);
@@ -100,11 +139,12 @@ export function resourceFormIssues(resource: Resource, variables?: import('./var
 	for (const [key, binding] of Object.entries(resource.resourceRefs ?? {})) { const target = bindingTarget(key); const issue = resourceRefBindingIssue(binding, architecture, resource, target ? fieldDefinition(resource, target, liveSchemas) : undefined); if (issue) { issues.push((target?.kind === 'setting' || target?.kind === 'block' ? target.name : target?.kind ?? 'Field') + ': ' + issue); } }
 	if (resource.catalogue || liveSchemas?.[schemaKey(resourceDefinition(resource).type, resource.blockKind)]) {
 		for (const field of editableFields(resource, liveSchemas)) {
-			if (extraFieldValue(resource, {kind:'setting',name:field.name}) !== undefined || setOnlyInFile(resource, field.name)) { continue; }
 			if (['name', 'location', 'region'].includes(field.name)) { continue; }
-			if(architecture&&inheritedReference(architecture,resource,[field.name])){continue;}
-			const key = bindingKey({kind:'setting',name:field.name});
-			const issue = resource.fieldBindings?.[key] || hasRefBinding(resource.resourceRefs?.[key]) ? undefined : fieldIssue(resource.settings[field.name] ?? '', field);
+			if (setOnlyInFile(resource, field.name)) { continue; }
+			if (architecture && inheritedReference(architecture, resource, [field.name])) { continue; }
+			const state = settingStateForAttribute(resource, field.name);
+			if (state.hasExtra || state.bound) { continue; }
+			const issue = fieldIssue(normalizeFormValue(resource, state.value, field), field);
 			if (issue) { issues.push(field.name + ': ' + issue); }
 		}
 	}
@@ -116,10 +156,18 @@ export function resourceFormIssues(resource: Resource, variables?: import('./var
 			matching.forEach((block, index) => {
 				const prefix = path + definition.type + '[' + (index + 1) + '].';
 				for (const field of definition.attributes ?? []) {
-					if (extraFieldValue(resource, {kind:'block',blockId:block.id,name:field.name}) !== undefined || setOnlyInFile(resource, field.name, block.id)) { continue; }
-					if(architecture&&inheritedReference(architecture,resource,fieldTargetPath(resource,{kind:'block',blockId:block.id,name:field.name}),block.id)){continue;}
-					const key = bindingKey({kind:'block',blockId:block.id,name:field.name});
-					const issue = resource.fieldBindings?.[key] || hasRefBinding(resource.resourceRefs?.[key]) ? undefined : fieldIssue(block.values[field.name] ?? '', field);
+					const valueKey = Object.hasOwn(block.values, field.name) && block.values[field.name].trim() !== ''
+						? field.name
+						: Object.keys(block.values).find(name => fieldPath(name).join('.') === field.name && block.values[name].trim() !== '')
+							?? Object.keys(block.values).find(name => fieldPath(name).join('.') === field.name)
+							?? field.name;
+					const target: FieldTarget = { kind: 'block', blockId: block.id, name: valueKey };
+					if (extraFieldValue(resource, target) !== undefined || extraFieldValue(resource, { kind: 'block', blockId: block.id, name: field.name }) !== undefined || setOnlyInFile(resource, field.name, block.id)) { continue; }
+					if (architecture && inheritedReference(architecture, resource, fieldTargetPath(resource, target), block.id)) { continue; }
+					const key = bindingKey(target);
+					const rawKey = bindingKey({ kind: 'block', blockId: block.id, name: field.name });
+					const bound = !!(resource.fieldBindings?.[key] || resource.fieldBindings?.[rawKey] || hasRefBinding(resource.resourceRefs?.[key]) || hasRefBinding(resource.resourceRefs?.[rawKey]));
+					const issue = bound ? undefined : fieldIssue(normalizeFormValue(resource, block.values[valueKey] ?? '', field), field);
 					if (issue) { issues.push(prefix + field.name + ': ' + issue); }
 				}
 				visit(block.blocks, definition.children, prefix, block.id);

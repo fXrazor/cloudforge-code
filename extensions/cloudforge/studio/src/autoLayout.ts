@@ -47,6 +47,8 @@ export const LAYOUT = {
 	aspect: 1.5,
 	/** A row of dependency columns narrower than this never folds into fewer columns. */
 	foldWidth: 1100,
+	/** Connected multi-layer columns keep up to this many aligned rows without wrapping into crossed sub-columns. */
+	parallelRowCap: 12,
 } as const;
 
 
@@ -54,6 +56,41 @@ export const LAYOUT = {
 export type LayoutPair = readonly [string, string];
 
 const SUBNET_TYPES = new Set(['azurerm_subnet', 'aws_subnet', 'google_compute_subnetwork']);
+const ATTACHED_DISK_TYPES = new Set(['azurerm_managed_disk', 'aws_ebs_volume', 'google_compute_disk']);
+const DISK_ATTACHMENT_PATTERN = /(?:data_disk_attachment|volume_attachment|attached_disk)$/;
+
+/**
+ * Adds layout-only ordering pairs (`[vm, disk]`) when an attachment connects a compute host and a
+ * disk so Turn-1 layout aligns them left-to-right (`NIC -> VM -> Disk -> Attachment`) instead of
+ * stacking VMs and disks into the same column. Never touches Terraform or drawn edges.
+ */
+function withCompanionOrder(architecture: Architecture, pairs: readonly LayoutPair[]): LayoutPair[] {
+	const byId = new Map(architecture.resources.map(resource => [resource.id, resource]));
+	const preds = new Map<string, string[]>();
+	const seen = new Set<string>();
+	const out: LayoutPair[] = [];
+	for (const pair of pairs) {
+		const key = pair[0] + '\u0000' + pair[1];
+		if (!seen.has(key)) { seen.add(key); out.push(pair); }
+		const list = preds.get(pair[1]);
+		if (list) { list.push(pair[0]); } else { preds.set(pair[1], [pair[0]]); }
+	}
+	for (const resource of architecture.resources) {
+		if (!DISK_ATTACHMENT_PATTERN.test(typeOf(resource))) { continue; }
+		const inputs = preds.get(resource.id);
+		if (!inputs || inputs.length < 2) { continue; }
+		const disks = inputs.filter(id => { const item = byId.get(id); return !!item && ATTACHED_DISK_TYPES.has(typeOf(item)); });
+		const hosts = inputs.filter(id => { const item = byId.get(id); return !!item && !ATTACHED_DISK_TYPES.has(typeOf(item)) && !isResourceContainer(item); });
+		for (const host of hosts) {
+			for (const disk of disks) {
+				if (host === disk) { continue; }
+				const key = host + '\u0000' + disk;
+				if (!seen.has(key)) { seen.add(key); out.push([host, disk]); }
+			}
+		}
+	}
+	return out;
+}
 
 /** Every dependency and drawn line between resources, oriented so the used resource comes first. */
 export function layoutPairs(architecture: Architecture): LayoutPair[] {
@@ -146,12 +183,11 @@ export function suggestVisualContainers(
 	// inside the same resource group/VPC (refining visual placement only, never Terraform).
 	for (const resource of leaves) {
 		if (suggestions.has(resource.id)) { continue; }
-		if (!/(?:data_disk_attachment|volume_attachment|attached_disk)$/.test(typeOf(resource))) { continue; }
+		if (!DISK_ATTACHMENT_PATTERN.test(typeOf(resource))) { continue; }
 		const containers = [...new Set((uses.get(resource.id) ?? []).map(id => parents.get(id)).filter((id): id is string => !!id && id !== parents.get(resource.id)))];
 		const deepest = containers.filter(c => !containers.some(other => other !== c && chain(other).includes(c)));
 		if (deepest.length === 1) { accept(resource, deepest[0]); }
 	}
-	const ATTACHED_DISK_TYPES = new Set(['azurerm_managed_disk', 'aws_ebs_volume', 'google_compute_disk']);
 	for (const resource of leaves) {
 		if (suggestions.has(resource.id) || !ATTACHED_DISK_TYPES.has(typeOf(resource))) { continue; }
 		const users = (usedByList.get(resource.id) ?? []).filter(id => byId.get(id)?.provider === resource.provider);
@@ -212,8 +248,8 @@ function arrangeItems(
 		if (link.from === link.to || !byId.has(link.from) || !byId.has(link.to)) { continue; }
 		succ.get(link.from)!.add(link.to); pred.get(link.to)!.add(link.from);
 	}
-	// Break cycles: depth-first in a stable order, dropping edges back into the current path.
-	const order = [...items].sort((a, b) => a.key.localeCompare(b.key)).map(item => item.id);
+	// Break cycles: depth-first in a stable natural-numeric order (`vm-2` before `vm-10`), dropping edges back into the current path.
+	const order = [...items].sort((a, b) => a.key.localeCompare(b.key, undefined, { numeric: true })).map(item => item.id);
 	const state = new Map<string, 1 | 2>();
 	const dropped = new Set<string>();
 	const visit = (id: string) => {
@@ -268,7 +304,11 @@ function arrangeItems(
 	const area = items.reduce((sum, item) => sum + (item.box.width + LAYOUT.subColumnGap) * (item.box.height + LAYOUT.rowGap), 0);
 	const tallest = Math.max(...items.map(item => item.box.height));
 	const limit = Math.max(tallest, Math.sqrt(area / LAYOUT.aspect)) * 1.2;
-	const wrap = (ids: readonly string[]): string[][] => {
+	const wrap = (ids: readonly string[], keepAligned = false): string[][] => {
+		// In multi-layer pipelines (e.g. 6 NIC -> VM -> Disk -> Attachment rows), wrapping a connected layer into
+		// two sub-columns forces lines from sub-column 1 to cut straight across sub-column 2. Keep each connected
+		// layer as one clean vertical column up to `parallelRowCap` rows.
+		if (keepAligned && ids.length <= LAYOUT.parallelRowCap) { return ids.length ? [[...ids]] : [[]]; }
 		const columns: string[][] = [[]]; let height = 0;
 		for (const id of ids) {
 			const column = columns[columns.length - 1];
@@ -277,10 +317,11 @@ function arrangeItems(
 		}
 		return columns;
 	};
+	const alignMultiLayer = layers.length > 1;
 	const columnWidth = (column: readonly string[]) => Math.max(...column.map(id => box(id).width));
 	const columnHeight = (column: readonly string[]) => column.reduce((sum, id, position) => sum + box(id).height + (position ? LAYOUT.rowGap : 0), 0);
 	const measure = (groups: readonly string[][]) => {
-		const blocks = groups.map(wrap);
+		const blocks = groups.map(group => wrap(group, alignMultiLayer));
 		const width = blocks.reduce((sum, block, index) => sum + block.reduce((inner, column, position) => inner + columnWidth(column) + (position ? LAYOUT.subColumnGap : 0), 0) + (index ? LAYOUT.columnGap : 0), 0);
 		return { width, height: Math.max(0, ...blocks.flat().map(columnHeight)) };
 	};
@@ -299,7 +340,7 @@ function arrangeItems(
 		}
 		groups = [...groups.slice(0, best), [...groups[best], ...groups[best + 1]], ...groups.slice(best + 2)];
 	}
-	const blocks = groups.map(group => wrap(group));
+	const blocks = groups.map(group => wrap(group, alignMultiLayer));
 	// Place columns left to right. Each column is packed, then moved up or down so its items sit, on
 	// average, level with what they connect to.
 	const anchorY = (id: string, resourceId: string) => byId.get(id)!.anchors.get(resourceId)?.y ?? box(id).height / 2;
@@ -400,7 +441,8 @@ export function arrangeTogether(architecture: Architecture, ids: readonly string
 		const icon = resourceIconSize(resource) / 2; const from = top.positions.visual; const at = resource.positions.visual;
 		anchors.get(top.id)?.set(resource.id, { x: at.x - from.x + icon, y: at.y - from.y + icon });
 	}
-	const links = pairs.flatMap(([before, after]) => { const from = owner.get(before); const to = owner.get(after); return from && to && from !== to ? [{ from, fromAnchor: before, to, toAnchor: after }] : []; });
+	const orderedPairs = withCompanionOrder(architecture, pairs);
+	const links = orderedPairs.flatMap(([before, after]) => { const from = owner.get(before); const to = owner.get(after); return from && to && from !== to ? [{ from, fromAnchor: before, to, toAnchor: after }] : []; });
 	const { positions } = arrangeItems(members.map(member => ({ id: member.id, box: boxes.get(member.id)!, key: categoryKey(member), anchors: anchors.get(member.id)! })), links);
 	const corner = (axis: 'x' | 'y') => Math.min(...members.map(member => member.positions.visual[axis] - inset(member)[axis]));
 	const origin = { x: corner('x'), y: corner('y') };
@@ -472,7 +514,8 @@ export function arrangeArchitecture(architecture: Architecture, options: Arrange
 	type Link = { from: string; fromAnchor: string; to: string; toAnchor: string };
 	const linksIn = new Map<string | undefined, Link[]>();
 	const strictAncestors = (id: string): string[] => { const out: string[] = []; const seen = new Set([id]); let at = parentOf.get(id); while (at && !seen.has(at)) { seen.add(at); out.push(at); at = parentOf.get(at); } return out; };
-	for (const [before, after] of pairs) {
+	const orderedPairs = withCompanionOrder(current, pairs);
+	for (const [before, after] of orderedPairs) {
 		const upper = new Set(strictAncestors(after));
 		const container = strictAncestors(before).find(id => upper.has(id));
 		const from = holder(before, container); const to = holder(after, container);

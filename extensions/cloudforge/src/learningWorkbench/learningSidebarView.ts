@@ -70,19 +70,27 @@ h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: v
 .row .meta { font-size: 11px; color: var(--vscode-descriptionForeground); font-variant-numeric: tabular-nums; }
 .pill { font-size: 10px; padding: 1px 6px; border-radius: 99px; border: 1px solid var(--violet); color: var(--violet); }
 .muted { font-size: 12px; color: var(--vscode-descriptionForeground); margin: 4px 0; }
-.model { margin-top: 16px; font-size: 11px; color: var(--vscode-descriptionForeground); }
+.model-btn { margin-top: 16px; width: 100%; display: flex; align-items: center; gap: 7px; padding: 6px 8px; border-radius: 6px; font-size: 11px; color: var(--vscode-foreground); background: color-mix(in srgb, var(--vscode-foreground) 4%, transparent); border: 1px solid var(--vscode-panel-border, var(--vscode-widget-border)); text-align: left; }
+.model-btn:hover { border-color: var(--violet); }
+.model-btn span:last-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--vscode-editorWarning-foreground); }
+.dot.on { background: #22C55E; }
 </style>
 </head>
 <body>
 <div class="actions">
 	<button type="button" class="primary" data-action="openDashboard">Open Learning Dashboard</button>
+	<button type="button" class="plain" data-action="openTutor">Open Study Tutor</button>
 	<button type="button" class="plain" data-action="importPdf">Import PDF or Notes…</button>
 	<button type="button" class="plain" data-action="pasteQuestion">Paste Question(s)…</button>
 </div>
 ${sessionsHtml}
 <section><h3>Your Question Banks (${state.banks.length})</h3>${banksHtml}</section>
 <section><h3>Saved Canvas Scenarios (${state.scenarios.length})</h3>${scenariosHtml}</section>
-<p class="model">${state.model ? `AI model: ${escapeHtml(state.model)}` : 'Connect an AI model in AI Studio for Vision exhibit rescue & Scenario Builder.'}</p>
+<button type="button" class="model-btn" data-action="configureModels" title="Manage AI models in Agent settings">
+	<span class="dot${state.model ? ' on' : ''}" aria-hidden="true"></span>
+	<span>${state.model ? escapeHtml(state.model) : 'Connect AI model in Agent settings'}</span>
+</button>
 <script nonce="${nonce}">
 const vscode = acquireVsCodeApi();
 document.body.addEventListener('click', event => {

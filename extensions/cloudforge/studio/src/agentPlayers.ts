@@ -33,6 +33,14 @@ export function inDrawingOrder(at: readonly string[], places: ReadonlyMap<string
 	});
 }
 
+/** Position-independent identity for one agent walk round so moving blocks on the canvas never replays the cursor animation. */
+export function walkRoundKey(at: readonly string[]): string {
+	return [...new Set(at)].sort().join('\0');
+}
+
+/** Milliseconds an idle agent cursor stays visible after its walk finishes before gently fading out. */
+export const CURSOR_IDLE_FADE_MS = 15_000;
+
 /** The helpers of a team build. Each stands at the block it finished last. */
 export function draftPlayers({ nodes, team = [], state }: Pick<BuildDraft, 'nodes' | 'team' | 'state'>): HostCanvasAgentPlayer[] {
 	if (state !== 'writing') { return []; }

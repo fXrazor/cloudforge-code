@@ -10,7 +10,7 @@
 import type { Resource, ResourceBlock } from './model.ts';
 import { providerRuleData } from './providerRules.data.ts';
 import { providerValues, providerValueVersions } from './providerValues.data.ts';
-import { bindingKey, type FieldTarget } from './fieldBindings.ts';
+import { bindingKey, bindingTarget, fieldPath, fieldTargetPath, type FieldTarget } from './fieldBindings.ts';
 import { dynamicBlockConfigured, extraFieldValue, setOnlyInFile } from './additionalTerraform.ts';
 import { setAttributeEnhancer, type AttrDef } from './cloudlab-core/catalog/index.ts';
 import { limits } from './cloudlab-core/catalog/types.ts';
@@ -95,15 +95,29 @@ function presence(resource: Resource, scope: Scope, relative: string[]): 'set' |
 		const inner = scope.blocks.filter(block => block.type === head).map(block => presence(resource, { values: block.values, blocks: block.blocks, blockId: block.id }, rest));
 		return inner.includes('set') ? 'set' : inner.includes('maybe') || inDynamic ? 'maybe' : undefined;
 	}
-	if ((scope.values[head] ?? '').trim() !== '' && scope.values[head] !== '[]') { return 'set'; }
+	const valueKeys = new Set<string>([head]);
+	for (const name of Object.keys(scope.values)) {
+		const path = scope.blockId ? fieldPath(name).join('.') : fieldTargetPath(resource, { kind: 'setting', name }).join('.');
+		if (path === head) { valueKeys.add(name); }
+	}
+	for (const key of [...Object.keys(resource.fieldBindings ?? {}), ...Object.keys(resource.resourceRefs ?? {})]) {
+		const target = bindingTarget(key);
+		if (scope.blockId && target?.kind === 'block' && target.blockId === scope.blockId && fieldPath(target.name).join('.') === head) { valueKeys.add(target.name); }
+		else if (!scope.blockId && target?.kind === 'setting' && fieldTargetPath(resource, target).join('.') === head) { valueKeys.add(target.name); }
+	}
+	for (const name of valueKeys) {
+		if ((scope.values[name] ?? '').trim() !== '' && scope.values[name] !== '[]') { return 'set'; }
+	}
 	if (scope.blocks.some(block => block.type === head)) { return 'set'; }
-	const target: FieldTarget = scope.blockId ? { kind: 'block', blockId: scope.blockId, name: head } : { kind: 'setting', name: head };
-	const key = bindingKey(target);
-	const extra = extraFieldValue(resource, target);
-	if (extra !== undefined) { return /\bnull\b/.test(JSON.stringify(extra)) ? 'maybe' : 'set'; }
-	if (resource.resourceRefs?.[key]) { return 'set'; }
-	// A variable can be null too: `source_image_id = var.image` beside a dynamic source_image_reference.
-	if (resource.fieldBindings?.[key]) { return 'maybe'; }
+	for (const name of valueKeys) {
+		const target: FieldTarget = scope.blockId ? { kind: 'block', blockId: scope.blockId, name } : { kind: 'setting', name };
+		const key = bindingKey(target);
+		const extra = extraFieldValue(resource, target);
+		if (extra !== undefined) { return /\bnull\b/.test(JSON.stringify(extra)) ? 'maybe' : 'set'; }
+		if (resource.resourceRefs?.[key]) { return 'set'; }
+		// A variable can be null too: `source_image_id = var.image` beside a dynamic source_image_reference.
+		if (resource.fieldBindings?.[key]) { return 'maybe'; }
+	}
 	if (!scope.blockId && resource.terraformExtras?.blocks?.some(block => block.type === head)) { return 'set'; }
 	return inDynamic || setOnlyInFile(resource, head, scope.blockId) ? 'maybe' : undefined;
 }

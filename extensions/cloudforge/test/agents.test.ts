@@ -471,7 +471,11 @@ test('agents: agent picker stays fresh-install-safe, rich selection context incl
 		agents: [{ id: 'opencode2', label: 'CloudForge Agent' }, { id: 'codex', label: 'Codex' }],
 		usage: { open: true, percent: 28 }
 	});
+	assert.match(barHtml, /quick-combo has-agent/);
 	assert.match(barHtml, /data-agent-pick/);
+	assert.match(barHtml, /data-pick-agent="codex"/);
+	assert.match(barHtml, /data-run-task="architectureTeam"/);
+	assert.match(barHtml, /data-task-agent-hint>CloudForge Agent</);
 	assert.match(barHtml, /data-action="agentsSplit"/);
 	assert.match(barHtml, /data-action="agentsSkills"/);
 	assert.match(barHtml, /data-action="agentsWorkspaces"/);
@@ -661,5 +665,50 @@ test('agents: registerArchitecture adds agent-created architectures to the runni
 		assert.equal(await b.agents.registerArchitecture(fresh), true);
 		const added = b.sent().filter(([method, params]) => method === 'repo.add' && params.displayName === 'New Stack');
 		assert.equal(added.length, 1);
+	} finally { await b.agents.stop(); rmSync(b.root, { recursive: true, force: true }); }
+});
+
+test('agents: dropped MCP catalog entry is re-registered automatically, reconnect restores live editing, and setLive auto-heals', async () => {
+	const b = bench();
+	try {
+		await b.agents.show();
+		assert.equal(b.agents.isShared(b.open.architectureId), true);
+		assert.equal(b.sent().filter(([method]) => method === 'mcpServers.add').length, 1);
+
+		// Simulate Orca losing the MCP server entry while shared.json still looks fresh.
+		const server = (b.agents as unknown as { server: { call(method: string, params?: Record<string, unknown>): Promise<unknown> } }).server;
+		const sharedBefore = JSON.parse(readFileSync(path.join(b.root, 'agents-setup', 'shared.json'), 'utf8'));
+		await server.call('mcpServers.remove', { id: sharedBefore[b.open.architectureId].serverId });
+
+		// Next show() sees it dropped out of Orca's catalog and re-adds it automatically.
+		await b.agents.show();
+		assert.equal(b.sent().filter(([method]) => method === 'mcpServers.add').length, 2);
+
+		// setLive(true) auto-heals if the first setMcpGrantLive fails on a stale grant.
+		const host = (b.agents as unknown as { host: AgentsHost }).host;
+		const origCall = host.call;
+		let failFirstLive = true;
+		host.call = async (method, params) => {
+			if (method === 'setMcpGrantLive' && params.live === true && failFirstLive) {
+				failFirstLive = false;
+				return { ok: false, error: { code: 'NOT_FOUND' } };
+			}
+			return origCall(method, params);
+		};
+		await b.agents.setLive(true);
+		assert.equal(b.agents.view.live, true, 'setLive auto-healed stale grant');
+		assert.equal(b.sent().filter(([method]) => method === 'mcpServers.add').length, 3);
+
+		// Explicit reconnect() force-rebinds MCP and keeps live editing turned on.
+		const outcome = await b.agents.reconnect();
+		assert.equal(outcome.reconnected, true);
+		assert.equal(outcome.liveRestored, true);
+		assert.equal(outcome.serverName, mcpServerName(b.open.name, b.open.architectureId));
+		assert.equal(b.sent().filter(([method]) => method === 'mcpServers.add').length, 4);
+		assert.equal(b.agents.view.live, true);
+
+		// Reconnect pill is offered in the Agents toolbar.
+		const bar = renderAgentsBar({ running: true, live: true, activeAgents: 1, pendingChanges: 0, issueCount: 0, hasArchitecture: true });
+		assert.match(bar, /data-action="agentsReconnect"/);
 	} finally { await b.agents.stop(); rmSync(b.root, { recursive: true, force: true }); }
 });

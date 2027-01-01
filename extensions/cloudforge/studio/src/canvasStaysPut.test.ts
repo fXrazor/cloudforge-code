@@ -6,6 +6,7 @@
 // An update of the design moves nothing that was already on the canvas, and not the view either.
 
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { viewToShow } from './fitCanvas.ts';
 import { planGlide, shownUnderNewIds } from './glide.ts';
@@ -92,4 +93,16 @@ test('the view stays when what was added can be seen, pans when it fits and zoom
 	assert.deepEqual([pan.zoom, pan.y, pan.x], [1, 0, 1200 - 28 - 1800]);
 	const out = viewToShow({ x: 0, y: 0, width: 4000, height: 500 }, view, pane)!;
 	assert.ok(out.zoom < 1 && out.x >= 0 && 4000 * out.zoom + out.x <= 1200);
+});
+
+test('clicking a resource on the canvas selects it without zooming, while side-panel navigation focuses it', () => {
+	const appSource = readFileSync(new URL('./App.tsx', import.meta.url), 'utf8');
+	const openMatch = appSource.match(/const openResource = useCallback\([\s\S]*?\}, \[[^\]]*\]\);/);
+	assert.ok(openMatch, 'expected openResource callback in App.tsx');
+	assert.doesNotMatch(openMatch[0], /setPendingFocusId|fitView|fitBounds|setCenter|setViewport/, 'openResource must not move or zoom the canvas when clicking an element on the canvas');
+	assert.match(appSource, /onOpen=\{openResource\}/, 'DesignCanvas clicks must use openResource');
+	assert.match(appSource, /const revealResource = useCallback\([\s\S]*?setPendingFocusId\(id\)/, 'revealResource must focus the target on explicit side-panel navigation');
+	assert.match(appSource, /<ArchitectureOverview[^>]*onSelect=\{revealResource\}/);
+	assert.match(appSource, /onRevealResource=\{revealResource\}/);
+	assert.match(appSource, /<VariablePanel[^>]*onNavigate=\{revealResource\}/);
 });

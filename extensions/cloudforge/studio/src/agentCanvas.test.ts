@@ -102,4 +102,13 @@ test('case-insensitive ref lookup, ref-based typo suggestions, and idempotent no
 	const again = ask({ op: 'edit', note: 'Tidy twice', edits: [{ do: 'lay_out', on: 'all' }] }, laid.architecture ?? design);
 	assert.equal(again.answer.applied, true);
 	assert.equal(again.answer.unchanged, true);
+
+	// A mixed batch where one edit is a benign no-op ("already laid out") still applies the real edits in the same call.
+	const base = laid.architecture ?? design;
+	const beforeX = base.resources.find(r => r.id === vm.id)!.positions.visual.x;
+	const mixed = ask({ op: 'edit', note: 'Tidy and nudge', edits: [{ do: 'lay_out', on: 'all' }, { do: 'move', on: address, right: 80 }] }, base);
+	assert.equal(mixed.answer.applied, true);
+	assert.notEqual(mixed.answer.unchanged, true);
+	assert.ok(mixed.architecture, 'mixed batch must return the updated architecture');
+	assert.ok(mixed.architecture!.resources.find(r => r.id === vm.id)!.positions.visual.x > beforeX);
 });
