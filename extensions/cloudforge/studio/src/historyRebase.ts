@@ -134,6 +134,11 @@ function mergeRecord<T extends object>(snapshot: T, base: T, incoming: T, nested
 			const extras = mergeRecord((left[key] ?? empty) as typeof empty, (before[key] ?? empty) as typeof empty,
 				(after[key] ?? empty) as typeof empty, new Set(['attrs']), preserveConflicts);
 			value = Object.keys(extras.attrs).length || extras.blocks.length ? extras : undefined;
+		} else if (nested === RESOURCE_NESTED && (key === 'fieldBindings' || key === 'resourceRefs')) {
+			// Empty binding maps are omitted. Merge individual fields even on the first add or last removal.
+			const bindings = mergeRecord((left[key] ?? {}) as object, (before[key] ?? {}) as object,
+				(after[key] ?? {}) as object, new Set(), preserveConflicts);
+			value = Object.keys(bindings).length ? bindings : undefined;
 		} else if (nested.has(key) && isPlainRecord(left[key]) && isPlainRecord(before[key]) && isPlainRecord(after[key])) {
 			value = mergeRecord(left[key] as object, before[key] as object, after[key] as object, new Set(), preserveConflicts);
 		} else if (preserveConflicts && !same(before[key], left[key]) && !same(left[key], after[key])) {
@@ -152,10 +157,10 @@ function isPlainRecord(value: unknown): boolean {
 	return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-const RESOURCE_NESTED = new Set(['settings', 'fieldBindings']);
+const RESOURCE_NESTED = new Set(['settings']);
 
 /** What a save writes. Places, sizes and colours are no reason to keep something that was deleted. */
-const SAVED_RESOURCE_FIELDS = ['name', 'terraformName', 'region', 'parentId', 'settings', 'fieldBindings', 'resourceRefs', 'blocks', 'meta', 'terraformExtras'] as const satisfies readonly (keyof Resource)[];
+const SAVED_RESOURCE_FIELDS = ['name', 'terraformName', 'region', 'parentId', 'settings', 'fieldBindings', 'resourceRefs', 'blocks', 'meta', 'terraformExtras', 'localModuleEdits'] as const satisfies readonly (keyof Resource)[];
 /** The name is left out: a refresh first brings the Terraform name, and the `name` argument follows with the values. */
 const RETURNING_RESOURCE_FIELDS = SAVED_RESOURCE_FIELDS.filter(field => field !== 'name');
 export const SAVED_VARIABLE_FIELDS = ['name', 'type', 'typeConstraint', 'description', 'sensitive', 'defaultValue', 'nullable', 'ephemeral', 'validations'] as const satisfies readonly (keyof VariableDefinition)[];
