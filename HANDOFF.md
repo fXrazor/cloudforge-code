@@ -16,7 +16,11 @@ Antigravity, branch `fXrazor/stop-canvas-click-zoom` (worktree `E:\Orca\CloudFor
 - **Don't drop valid batch edits on partial benign no-ops & clearer Restore Center cue (`studio/src/agentCanvas.ts`, `studio/src/agentCanvas.test.ts`, `studio/src/AgentNews.tsx`, `studio/src/SessionHistory.tsx`):**
   - Fixed `agentOnCanvas` so a mixed edit batch where one edit is already in place (e.g., `lay_out` returning "already laid out") still applies the remaining real edits in the same call instead of silently returning `unchanged: true`.
   - Labelled the Restore Center button on `AgentNews` and clarified Session History's `Start of session` note.
-- **Checks:** Studio `corepack pnpm run check` (`tsc --noEmit`, 0 errors), `autoLayout.test.ts`, `agentCanvas.test.ts`, `agentPlayers.test.ts`, `canvasStaysPut.test.ts`, full Studio `corepack pnpm test`, and `node build.ts --stage-media`. Not run: packaged Windows installer.
+- **Documents opaque date picker, whole-row click, wrapping title & tables (`studio/src/documents/Properties.tsx`, `studio/src/documents/documents.css`, `studio/src/documents/PageView.tsx`):**
+  - Portaled `DatePicker` inside `.studio` (`zIndex: 1000`, elevated opaque surface in dark & light themes, wider right preset/action column so `Clear`/`Cancel`/`Confirm` stay neatly inside the side column) instead of `document.body`, eliminating the transparent bleed-through over page text.
+  - Made the entire `Date` property row (icon + `"Date"` label + pill) clickable with row hover feedback and clean open/close toggle without double-toggling.
+  - Replaced the single-line title `<input>` with an auto-sizing wrapping `<textarea rows={1}>` so long documentation titles wrap cleanly without mid-word clipping, and made `.page-table` fit within the page sheet width without horizontal scroll clipping (zero edits to `styles.css`, staying conflict-free with Codex PR #192).
+- **Checks:** Studio `corepack pnpm run check` (`tsc --noEmit`, 0 errors), `autoLayout.test.ts`, `agentCanvas.test.ts`, `agentPlayers.test.ts`, `canvasStaysPut.test.ts`, full Studio `corepack pnpm test` (**1,124/1,124 pass**), `node build.ts --stage-media`, and Chromium visual verification of `documents.js` in dark & light themes (confirmed opaque `DatePicker`, whole-row open/close toggle, wrapping title, and 0 table overflow). Not run: packaged Windows installer.
 
 ## Windows x64 installer built from merged 31 December 2026 baseline (`9a18182`)
 
