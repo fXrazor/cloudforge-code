@@ -6,7 +6,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Panel, useReactFlow, useViewport, ViewportPortal } from '@xyflow/react';
 import { MousePointer2 } from 'lucide-react';
-import { inDrawingOrder, playerPlaces, type PlayerBox } from './agentPlayers.ts';
+import { inDrawingOrder, playerPlaces, walkRoundKey, type PlayerBox } from './agentPlayers.ts';
 import type { Architecture } from './model.ts';
 import type { HostCanvasAgentPlayer } from './webviewBridge.ts';
 
@@ -19,15 +19,20 @@ const tip = (box: PlayerBox) => ({ x: box.x + Math.min(box.width * 0.7, 160), y:
 
 /** The arrow of one agent. It goes past every block the agent changed and waits at the last. */
 function AgentCursor({ player: { agent, colour, at }, boxOf, zoom }: { player: HostCanvasAgentPlayer; boxOf: BoxOf; zoom: number }) {
-	const round = at.join(' ');
+	// Key on the set of addresses (not their current spatial order) and freeze the walk path for this
+	// round so dragging a block on the canvas later never re-sorts `at` and replays the agent's walk.
+	const round = walkRoundKey(at);
+	const frozen = useRef<{ round: string; path: readonly string[] }>({ round: '', path: [] });
+	if (frozen.current.round !== round) { frozen.current = { round, path: at }; }
+	const path = frozen.current.path;
 	const [walk, setWalk] = useState({ round, stop: 0 });
 	const stop = walk.round === round ? walk.stop : 0;
 	useEffect(() => {
-		if (stop >= at.length - 1) { return; }
-		const timer = setTimeout(() => setWalk({ round, stop: stop + 1 }), stepMs(at.length));
+		if (stop >= path.length - 1) { return; }
+		const timer = setTimeout(() => setWalk({ round, stop: stop + 1 }), stepMs(path.length));
 		return () => clearTimeout(timer);
-	}, [round, stop, at.length]);
-	const box = at.length ? boxOf(at[stop]) : undefined;
+	}, [round, stop, path.length]);
+	const box = path.length ? boxOf(path[stop]) : undefined;
 	if (!box) { return null; }
 	const { x, y } = tip(box);
 	return <div className={'agent-cursor colour-' + colour} style={{ transform: `translate(${x}px, ${y}px)` }} aria-hidden="true">

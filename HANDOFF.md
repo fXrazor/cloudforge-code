@@ -1,15 +1,18 @@
 # CloudForge Code OSS handoff
 
-## Stop canvas clicks from zooming the viewport (keep focus for side-panel / Explorer navigation only), 1 January 2027
+## Stop canvas clicks from zooming, prevent agent cursor replay on drag, and clarify Restore Center undo, 1 January 2027
 
-Antigravity, branch `fXrazor/stop-canvas-click-zoom` (worktree `E:\Orca\CloudForge-Code\wrasse`, on `2e9e07df5a6`; Draft PR, not merged, no installer built).
+Antigravity, branch `fXrazor/stop-canvas-click-zoom` (worktree `E:\Orca\CloudForge-Code\wrasse`, Draft PR #217, not merged, no installer built).
 
-- **Root cause:** Commit `966788b967e` added `setPendingFocusId(id)` directly inside `openResource(id)` (`studio/src/App.tsx`). Because `DesignCanvas` calls `onOpen={openResource}` on every direct resource/container click (`pick(id, extend, true)`), clicking any visible icon on the canvas fired `flow.fitView({ nodes: [{ id }], padding: 0.45, maxZoom: 1.15 })` and zoomed/jumped the camera.
-- **Fix (`studio/src/App.tsx`, `studio/src/DesignCanvas.tsx`, `studio/src/canvasStaysPut.test.ts`):**
-  - Removed `setPendingFocusId(id)` from `openResource(id)` so direct clicks on the canvas only select the resource and open its form without moving or zooming the viewport, and cleared `autoFit.current` in `onNodeClick` so an immediate post-load click never triggers a delayed resize-refit.
-  - Added `revealResource(id)` (`openResource(id); setPendingFocusId(id);`) and wired it to explicit side-panel navigation (`ArchitectureOverview` `onSelect`, `ResourceFields` `onRevealResource`, `VariablePanel` `onNavigate`), preserving zoom-to-resource for the VS Code Explorer / Agents `selectNode`, Issues/Deploy reveal, and the inspector's **Focus selected resource** button.
-  - Added a regression test in `canvasStaysPut.test.ts`.
-- **Checks:** Studio `corepack pnpm run check` (`tsc --noEmit`, 0 errors), `node --test src/canvasStaysPut.test.ts`, full Studio `corepack pnpm test`, and `node build.ts --stage-media`. Not run: packaged Windows installer.
+- **Canvas click zoom fix (`studio/src/App.tsx`, `studio/src/DesignCanvas.tsx`, `studio/src/canvasStaysPut.test.ts`):**
+  - Removed `setPendingFocusId(id)` from `openResource(id)` (added in `966788b`) so direct clicks on the canvas only select the resource and open its form without moving or zooming the viewport, and cleared `autoFit.current` in `onNodeClick` so an immediate post-load click never triggers a delayed resize-refit.
+  - Added `revealResource(id)` (`openResource(id); setPendingFocusId(id);`) and wired it to explicit side-panel navigation (`ArchitectureOverview` `onSelect`, `ResourceFields` `onRevealResource`, `VariablePanel` `onNavigate`), preserving zoom-to-resource for Explorer / Agents `selectNode`, Issues/Deploy reveal, and the inspector's **Focus selected resource** button.
+- **Stop agent cursor walk replaying when moving blocks (`studio/src/agentPlayers.ts`, `studio/src/AgentPlayers.tsx`, `studio/src/agentPlayers.test.ts`):**
+  - `AgentCursor` previously keyed its walk state on the spatially-sorted `at.join(' ')`, so dragging any block past another block changed `inDrawingOrder` and reset `stop` to `0`, replaying the entire LLM cursor walk on every drag.
+  - Added position-independent `walkRoundKey(at)` (`[...new Set(at)].sort().join('\0')`) and froze the walk path per round in `AgentCursor`, so moving blocks never replays the agent's moves or jumps the cursor.
+- **Clearer Restore Center undo cue for agent `.tf` file writes (`studio/src/AgentNews.tsx`, `studio/src/SessionHistory.tsx`):**
+  - Labelled the Restore Center button on the `AgentNews` banner (`Restore Center`) and clarified in Session History's `Start of session` note that blocks written to `.tf` files by agents or external edits are rolled back in the Restore Center (while `Ctrl+Z` undoes canvas session edits).
+- **Checks:** Studio `corepack pnpm run check` (`tsc --noEmit`, 0 errors), `canvasStaysPut.test.ts`, `agentPlayers.test.ts`, full Studio `corepack pnpm test`, and `node build.ts --stage-media`. Not run: packaged Windows installer.
 
 ## Windows x64 installer built from merged 31 December 2026 baseline (`9a18182`)
 

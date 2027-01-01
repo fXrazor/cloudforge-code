@@ -154,7 +154,7 @@ export function SessionHistory({ history, savedStep, pins, onJump, onDrop, onCle
 			<section className="session-details" aria-live="polite" aria-label="What changed">
 				<h3>{pin ? `Since ${pin.label}` : described === 0 ? 'Start of session' : rows[described]?.label}</h3>
 				{!pin && described === 0
-					? <p>{last === 0 ? 'Every move, resize, drawing and setting you change on the canvas becomes a step here.' : last >= MAX_STEPS ? `Only the newest ${MAX_STEPS} steps are kept, so this is the canvas before the oldest of them.` : 'The canvas as it was when it opened.'}</p>
+					? <p>{last === 0 ? 'Every move, resize, drawing and setting you change on the canvas becomes a step here. To undo blocks written to .tf files by an agent or outside the canvas, use the Restore Center below.' : last >= MAX_STEPS ? `Only the newest ${MAX_STEPS} steps are kept, so this is the canvas before the oldest of them.` : 'The start of this canvas session (blocks saved to .tf files by agents or outside edits stay in the files — roll them back in the Restore Center below).'}</p>
 					: pin && changes.length === 0 ? <p>The canvas is the same as this snapshot.</p>
 						: <><p>{changeSummary(changes)}</p><Changes changes={changes} onShow={onShow}/></>}
 			</section>
