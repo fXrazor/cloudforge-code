@@ -1,5 +1,15 @@
 # CloudForge Code OSS handoff
 
+## Phase 3 · Multi-file saves and concurrent edits
+
+Codex owns integration on codex/live-modules-m1. Desktop E:/CF-live-L1-f102cbc #207 from 79d7132fbf6 through 3535ac4f898. Backend E:/CF-M1-service #92 at 3b93fef, handoff only. Keep both drafts open.
+
+In extensions/cloudforge/studio/src/historyRebase.ts, merge variable bindings and resource references per field even when a map first appears or disappears. Retain a local caller with a pending input override for conflict review if the file deletes it. No form, expression UI, module source or service changes.
+
+New phase3MultiFile.test.ts reproduces two failures on the old code. Five cases now pass, including compute.tf and network.tf partial save acknowledgement, a newer pending edit, independent Workbench change, Undo/Redo and competing expression edits. Verified 125 live/history/adapter tests including these five and 110 form/module/expression/plan/guide tests, sequential with a 256 MB Node heap. Both touched TypeScript files passed esbuild syntax checks and git diff --check.
+
+Next, exercise a real two-file guarded write and fresh rehydration with a local caller in an isolated lightweight service fixture. Check Undo restores the original argument after reloading source values and test competing edits to the same caller input. Current checks exercise generated payloads and simulated refreshes in memory. No desktop, full build, installer, merge or deployment.
+
 ## Phase 3 · Real local Terraform plans, editing and Undo
 
 Codex owns integration on codex/live-modules-m1. Desktop E:/CF-live-L1-f102cbc #207 from 06026650214 through 76b2a275aa5. Backend E:/CF-M1-service #92 from 532cb0b through 28e3e1d. Keep stacked drafts. No desktop launch, merge, installer, cloud resources, apply or destruction.
