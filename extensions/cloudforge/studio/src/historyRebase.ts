@@ -129,6 +129,13 @@ function mergeRecord<T extends object>(snapshot: T, base: T, incoming: T, nested
 		let value: unknown;
 		if (same(before[key], after[key])) {
 			value = left[key];
+		} else if (nested === RESOURCE_NESTED && key === 'localModuleEdits') {
+			const mine = left[key] as Resource['localModuleEdits'];
+			const old = before[key] as Resource['localModuleEdits'];
+			const file = after[key] as Resource['localModuleEdits'];
+			const source = (after.settings as Resource['settings']).Source;
+			const values = mergeRecord(mine?.source === source ? mine.values : {}, old?.values ?? {}, file?.values ?? {}, new Set(), preserveConflicts);
+			value = Object.keys(values).length ? { source, values } : undefined;
 		} else if (nested === RESOURCE_NESTED && key === 'terraformExtras') {
 			const empty = { attrs: {}, blocks: [] };
 			const extras = mergeRecord((left[key] ?? empty) as typeof empty, (before[key] ?? empty) as typeof empty,

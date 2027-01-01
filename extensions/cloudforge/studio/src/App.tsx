@@ -1,5 +1,5 @@
 import { modulePlan } from './modulePlan.ts';
-import { resolveCalls } from './localInputs.ts';
+import { inspectedBaseline, resolveCalls } from './localInputs.ts';
 import { agentOnCanvas, agentRef, type AgentCanvasCall } from './agentCanvas.ts';
 import { KanbanContext, type KanbanHost } from './KanbanBoard.tsx';
 import { noTables, TableContext, tableHost } from './tableHost.ts';
@@ -895,6 +895,16 @@ export function Studio() {
 		const hydrated = hydrateResourceValues(base, graph, values.resources, values.variables, undefined, undefined, liveSchemas);
 		if (hydrated !== base) { dispatch({ type: 'rebase', architecture: hydrated, base }); setHostBaseline(hydrated); hostBaselineRef.current = hydrated; }
 	}, [providerMetadataRevision, liveSchemas]);
+	useEffect(() => {
+		const base = hostBaselineRef.current, values = sourceValuesRef.current;
+		if (!base || !values || values.truncated || values.sourceRevision !== hostSnapshot?.sourceRevision || nativeProjectionBase.current) { return; }
+		const hydrated = inspectedBaseline(base, moduleInspections, values.sourceRevision, values.resources);
+		if (hydrated !== base) {
+			dispatch({ type: 'rebase', architecture: hydrated, base, preserveConflicts: true });
+			hostBaselineRef.current = hydrated;
+			setHostBaseline(hydrated);
+		}
+	}, [moduleInspections, sourceValues, hostSnapshot]);
 	// A generated map already knows each type's icon. Writing that path onto the canvas is presentation
 	// only and never adds an Undo step. Load other catalogues and the icon index on demand.
 	const catalogueIconRevision = useSyncExternalStore(subscribeCatalogueIcons, catalogueIconsSnapshot);

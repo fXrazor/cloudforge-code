@@ -1,7 +1,7 @@
 import { memberShape, moduleShape, nestedIssue } from './moduleShape.ts';
 import { bindingKey, type VariableBinding, type ResourceRefEntry } from './fieldBindings.ts';
 import { inputKey } from './readyModules.ts';
-import type { Resource } from './model.ts';
+import type { Architecture, Resource } from './model.ts';
 import type { HostModuleInspection, HostModuleVariable } from './webviewBridge.ts';
 import type { FileResourceValues } from './resourceValues.ts';
 import { isSensitiveProperty } from '../../src/canvas/sensitiveNames.ts';
@@ -47,6 +47,40 @@ export function inputAccess(resource: Resource, inspection: HostModuleInspection
 	return undefined;
 }
 
+export function literalInput(value: unknown) {
+	return typeof value === 'string' || typeof value === 'boolean' ? value : { literal: value };
+}
+
+export function matchesLiteral(value: unknown, literal: unknown) {
+	return JSON.stringify(value) === JSON.stringify(literalInput(literal));
+}
+
+/** Give Undo the caller's original arguments only after inspection has verified the editable inputs. */
+export function inspectedBaseline(base: Architecture, cache: InspectionCache, revision: string, files: readonly FileResourceValues[]): Architecture {
+	let changed = false;
+	const resources = base.resources.map(resource => {
+		if (resource.kind !== 'module') { return resource; }
+		const label = resource.terraformName ?? resource.name;
+		if (!cache[label]?.inspection || cache[label].loading || cache[label].error) { return resource; }
+		const caller = files.find(file => file.address === 'module.' + label);
+		const inspection = caller && resolveCalls(cache, label, caller, resource);
+		if (!caller || !inspection) { return resource; }
+		if (resource.localModuleEdits && resource.localModuleEdits.source !== resource.settings.Source) { return resource; }
+		const values = { ...resource.localModuleEdits?.values };
+		let added = false;
+		for (const field of inspection.variables) {
+			const attr = caller.attributes[field.name];
+			if (attr?.kind !== 'literal' || Object.hasOwn(values, field.name) || inputAccess(resource, inspection, revision, caller, field)) { continue; }
+			values[field.name] = literalInput(attr.value);
+			added = true;
+		}
+		if (!added) { return resource; }
+		changed = true;
+		return { ...resource, localModuleEdits: { source: resource.settings.Source, values } };
+	});
+	return changed ? { ...base, resources } : base;
+}
+
 export function inputPatch(resource: Resource, name: string, value: LocalValue | undefined) {
 	const source = resource.settings.Source;
 	const values = { ...(resource.localModuleEdits?.source === source ? resource.localModuleEdits?.values : {}) };
@@ -58,7 +92,7 @@ export function inputPatch(resource: Resource, name: string, value: LocalValue |
 	if (value === undefined) {
 		delete values[name];
 	} else if (typeof value === 'object' && 'json' in value) {
-		values[name] = { literal: JSON.parse(value.json) };
+		values[name] = literalInput(JSON.parse(value.json));
 	} else if (typeof value === 'object') {
 		// The normal field bindings own IDs, dependency checks and variable renames.
 		values[name] = null;
@@ -228,10 +262,11 @@ export function resolveCalls(cache: InspectionCache, label: string, caller?: Fil
 			name = sources[0].input;
 			current = ancestor;
 		}
-		if (resource?.localModuleEdits?.values[name] !== undefined) { return undefined; }
+		const edit = resource?.localModuleEdits?.values[name];
 		const literal = caller.attributes[name];
 		if (literal?.kind !== 'literal') { return undefined; }
 		const value = literal.value;
+		if (edit !== undefined && !matchesLiteral(edit, value)) { return undefined; }
 		if (use.mode === 'projected' || use.mode === 'mapLength' || use.mode === 'uniqueLength') {
 			return calculatedInstances(use, type, value);
 		}

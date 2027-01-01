@@ -222,7 +222,7 @@ function createResourceFromNode(node: HostNodeSummary, fallbackPosition: Positio
 		? structuredClone(preserved.catalogue)
 		: undefined;
 	// Keep the icon the resource already had (from the Library or Replace icon) instead of a type default.
-	const keptIcon = preserved?.catalogue?.type === node.resourceType && preserved.catalogue.icon && !preserved.catalogue.icon.endsWith('azure-resource-groups.svg') && preserved.catalogue.icon !== FALLBACK_ICONS[provider]
+	const keptIcon = preserved?.catalogue && preserved.catalogue.type === node.resourceType && preserved.catalogue.icon && !preserved.catalogue.icon.endsWith('azure-resource-groups.svg') && preserved.catalogue.icon !== FALLBACK_ICONS[provider]
 		? preserved.catalogue.icon
 		: undefined;
 	const catalogueIcon = keptIcon ?? (node.resourceType && icon ? coreIcon(node.resourceType, icon.icon) : undefined);
@@ -275,6 +275,7 @@ function createResourceFromNode(node: HostNodeSummary, fallbackPosition: Positio
 		region: preserved?.region ?? '',
 		settings: oneSettingPerArgument({ ...defaultSettings, ...preservedSettings }),
 		blocks: preserved ? structuredClone(preserved.blocks) : [],
+		...(isModule && preserved?.localModuleEdits ? { localModuleEdits: structuredClone(preserved.localModuleEdits) } : {}),
 		...(preserved?.terraformExtras ? { terraformExtras: structuredClone(preserved.terraformExtras) } : {}),
 		...(preserved?.setInFile ? { setInFile: [...preserved.setInFile] } : {}),
 		...(preserved?.plainSecrets ? { plainSecrets: [...preserved.plainSecrets] } : {}),

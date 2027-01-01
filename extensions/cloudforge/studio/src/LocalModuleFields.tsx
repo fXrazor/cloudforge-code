@@ -7,7 +7,7 @@ import { getDef, type AttrDef } from './cloudlab-core/catalog/index.ts';
 import { SchemaField } from './SchemaField.tsx';
 import { eligibleReferenceTargets } from './fieldBindings.ts';
 import { moduleShape, memberShape } from './moduleShape.ts';
-import { affectedResources, formatUse, reviewUses, reversible, type InputUse, inputDecision, inputAccess, inputPatch, localKey, type LocalValue } from './localInputs.ts';
+import { matchesLiteral, affectedResources, formatUse, reviewUses, reversible, type InputUse, inputDecision, inputAccess, inputPatch, localKey, type LocalValue } from './localInputs.ts';
 
 interface Props {
 	resource: Resource; architecture: Architecture; dispatch: Dispatch<Action>; inspection: HostModuleInspection;
@@ -67,6 +67,7 @@ function Input({ resource, architecture, dispatch, inspection, caller, onManageV
 	};
 	const original = caller?.attributes[name];
 	const saved = resource.localModuleEdits?.source === inspection.source ? resource.localModuleEdits.values[name] : undefined;
+	const unchanged = original?.kind === 'literal' && matchesLiteral(saved, original.value);
 	const current = saved === null ? resource.fieldBindings?.[localKey(name)] ?? resource.resourceRefs?.[localKey(name)]?.refs[0] : saved;
 	const selected = pending ? pending.value : typeof current === 'object' && 'literal' in current
 		? { json: JSON.stringify(current.literal) } : current;
@@ -80,7 +81,8 @@ function Input({ resource, architecture, dispatch, inspection, caller, onManageV
 			stage({ value: next, base: pending?.base ?? resource });
 			return;
 		}
-		dispatch({ type: 'update', id: resource.id, patch: inputPatch(resource, name, next) });
+		dispatch({ type: 'update', id: resource.id, patch: inputPatch(resource, name, next ?? (original?.kind === 'literal'
+			? { json: JSON.stringify(original.value) } : undefined)) });
 		stage(undefined);
 	}
 
@@ -109,7 +111,7 @@ function Input({ resource, architecture, dispatch, inspection, caller, onManageV
 				</button>
 				<button type="button" className="quiet-button" onClick={() => stage(undefined)}>Cancel</button>
 			</div>
-		</> : saved !== undefined ? <button type="button" className="quiet-button" onClick={() => save()}>Reset input</button>
+		</> : saved !== undefined && !unchanged ? <button type="button" className="quiet-button" onClick={() => save()}>Reset input</button>
 			: !original && field.hasDefault && <small className="field-help">Uses the module default</small>}
 	</div>;
 }

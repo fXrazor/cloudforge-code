@@ -15,7 +15,7 @@ import { resourceTitle } from './resourceNaming.ts';
 import type { VariableDefinition } from './variables.ts';
 
 /** `deleted`: edited in Studio and no longer in the files. `baseValue` is then all of it, as the files last had it. */
-export type ConflictFieldScope = 'property' | 'setting' | 'binding' | 'expression' | 'deleted';
+export type ConflictFieldScope = 'property' | 'setting' | 'binding' | 'expression' | 'input' | 'deleted';
 export type ConflictOwner = 'variable' | 'output';
 
 export interface SourceFieldConflict {
@@ -133,6 +133,7 @@ function readConflictValue(resource: Resource, scope: ConflictFieldScope, key: s
 	if (scope === 'setting') {
 		return resource.settings[key];
 	}
+	if (scope === 'input') { return resource.localModuleEdits?.values[key]; }
 	if (scope === 'expression') { return resource.terraformExtras?.attrs[key]; }
 	if (scope === 'binding') {
 		return resource.fieldBindings?.[key];
@@ -210,6 +211,19 @@ export function detectRebaseConflicts(
 					...(sourceRevision ? { sourceRevision } : {}),
 				});
 			}
+		}
+
+		for (const key of Object.keys(mine.localModuleEdits?.values ?? {})) {
+			const baseValue = before.localModuleEdits?.values[key];
+			const studioValue = mine.localModuleEdits?.values[key];
+			const sourceValue = after.localModuleEdits?.values[key];
+			if (same(baseValue, studioValue) || same(baseValue, sourceValue) || same(studioValue, sourceValue)) { continue; }
+			const fieldPath = 'input.' + key;
+			conflicts.push({
+				id: mine.id + ':' + fieldPath, resourceId: mine.id, resourceLabel, resourceType, fieldPath, scope: 'input', key,
+				baseValue: structuredClone(baseValue), studioValue: structuredClone(studioValue), sourceValue: structuredClone(sourceValue),
+				sensitive: isSensitiveConflictField(key), ...(sourceRevision ? { sourceRevision } : {}),
+			});
 		}
 
 		const settingKeys = new Set([
@@ -480,6 +494,11 @@ export function applyConflictResolutions(
 				} else {
 					next.settings[item.key] = structuredClone(item.sourceValue) as Resource['settings'][string];
 				}
+			} else if (item.scope === 'input') {
+				const values = { ...next.localModuleEdits?.values };
+				if (item.sourceValue === undefined) { delete values[item.key]; }
+				else { values[item.key] = structuredClone(item.sourceValue) as typeof values[string]; }
+				next.localModuleEdits = Object.keys(values).length ? { source: next.settings.Source, values } : undefined;
 			} else if (item.scope === 'expression') {
 				const attrs = { ...next.terraformExtras?.attrs };
 				if (item.sourceValue === undefined) { delete attrs[item.key]; }

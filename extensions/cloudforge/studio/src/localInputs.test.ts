@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { resolveCalls, affectedResources, formatUse, reviewUses, inputDecision, inputAccess, inputPatch, validInput } from './localInputs.ts';
+import { inspectedBaseline, resolveCalls, affectedResources, formatUse, reviewUses, inputDecision, inputAccess, inputPatch, validInput } from './localInputs.ts';
+import { projectGraphSnapshotToArchitecture, adoptSavedFiles, changedFilePayloads } from './serviceAdapter.ts';
+import { hydrateResourceValues } from './resourceValues.ts';
+import { applyConflictResolutions, detectRebaseConflicts } from './sourceConflicts.ts';
+import { createHistory, historyReducer } from './model.ts';
 import type { Resource } from './model.ts';
 import type { HostModuleInspection } from './webviewBridge.ts';
 import type { FileResourceValues } from './resourceValues.ts';
@@ -274,4 +278,46 @@ test('a deep count follows an unchanged caller argument and stops on a conversio
 	assert.deepEqual(affectedResources(reviewUses(resolve(root), 'subnet')), [0, 1].map(i => 'module.group.module.nic[' + i + '].' + binding.address));
 	assert.ok(access(resolve({ ...root, variables: [field, { ...size, typeExpr: 'string' }] })));
 	assert.ok(access(resolve(root, { ...resource, ...inputPatch(resource, 'size', '1') })));
+});
+
+test('a graph refresh after saving a caller keeps the original literal for Undo', () => {
+	const snapshot = { ...graph, sourceRevision: 'parent', nodes: [
+		{ id: resource.id, kind: 'module' as const, resourceType: null, name: resource.name, label: resource.name, hasSource: true, sourceFile: 'network.tf' },
+	] };
+	const values = (value: string): FileResourceValues => ({ ...caller, attributes: {
+		...caller.attributes, subnet: { kind: 'literal', value }, ignored: { kind: 'literal', value: 'unmapped' },
+	} });
+	const initial = projectGraphSnapshotToArchitecture(snapshot).architecture;
+	const loaded = hydrateResourceValues(initial, snapshot, [values('original')]);
+	const cache = { network: { inspection, loading: false } };
+	const base = inspectedBaseline(loaded, cache, 'parent', [values('original')]);
+	assert.equal(inspectedBaseline(loaded, cache, 'stale', [values('original')]), loaded);
+	assert.equal(inspectedBaseline(base, cache, 'parent', [values('original')]), base);
+	const protectedFile = values('original');
+	const hidden = hydrateResourceValues(base, snapshot, [{ ...protectedFile, attributes: {
+		...protectedFile.attributes, subnet: { kind: 'redacted' },
+	} }]);
+	assert.equal(hidden.resources[0].localModuleEdits, undefined);
+	const bound = { ...base, resources: [{ ...base.resources[0], ...inputPatch(base.resources[0], 'subnet', { variableId: 'v1' }) }] };
+	const replaced = hydrateResourceValues(bound, snapshot, [{ ...protectedFile, attributes: {
+		...protectedFile.attributes, subnet: { kind: 'expression', text: 'upper(var.other)' },
+	} }]);
+	assert.equal(replaced.resources[0].localModuleEdits, undefined);
+	assert.equal(replaced.resources[0].fieldBindings, undefined);
+	const edited = historyReducer(createHistory(base), { type: 'update', id: resource.id, patch: inputPatch(base.resources[0], 'subnet', 'updated') });
+	const [write] = changedFilePayloads(edited.present, null, base);
+	assert.match(write.baseContents!, /subnet\s*=\s*"original"/);
+	assert.doesNotMatch(write.contents, /ignored/);
+	const simultaneous = hydrateResourceValues(base, snapshot, [values('external')]);
+	const conflicts = detectRebaseConflicts(edited.present, base, simultaneous);
+	assert.deepEqual(conflicts.map(c => c.fieldPath), ['input.subnet']);
+	assert.deepEqual(changedFilePayloads(applyConflictResolutions(edited.present, conflicts), null, simultaneous), []);
+	const saved = adoptSavedFiles(base, edited.present, new Set(['network.tf']));
+	const reopened = projectGraphSnapshotToArchitecture(snapshot, { previousArchitecture: saved }).architecture;
+	const hydrated = hydrateResourceValues(reopened, snapshot, [values('updated')]);
+	const refreshed = historyReducer(edited, { type: 'rebase', base: saved, architecture: hydrated, preserveConflicts: true });
+	const undo = historyReducer(refreshed, { type: 'undo' });
+	const [restore] = changedFilePayloads(undo.present, null, hydrated);
+	assert.match(restore.contents, /subnet\s*=\s*"original"/);
+	assert.deepEqual(changedFilePayloads(historyReducer(undo, { type: 'redo' }).present, null, hydrated), []);
 });
