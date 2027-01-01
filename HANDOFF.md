@@ -1,5 +1,13 @@
 # CloudForge Code OSS handoff
 
+## Phase 4 · Shared resource forms in both editors
+
+Codex owns codex/live-modules-m1. Desktop E:/CF-live-L1-f102cbc #207 from 8323703f194 through e537b1febca. Service E:/CF-M1-service #92 from 0aecedb, handoff only. Service source unchanged since c623339. Keep drafts stacked.
+
+- [x] F1 implementation in extensions/cloudforge/studio/src/{ResourceFields,ModuleFields,LocalModuleFields,ModuleInputSections}.tsx. Both the inspector and ResourceWorkspace already render ResourceFields. Shared sections use the existing CSS and SchemaField, help, tri-state, variable and reference pickers and configured expression controls. One output list. Supported structural types use the existing nested controls. Complex pinned types outside the structural parser retain the JSON fallback. Unverified local mappings and protected values stay guarded. Search defers large optional groups and preserves focused drafts. CodePanel.tsx supplies the same catalogue revision for server rendering. Live subscriptions, save paths, module source and ordinary resource form layout are unchanged.
+- [x] Run from extensions/cloudforge/studio using pinned Node. `node --max-old-space-size=256 node_modules/esbuild/bin/esbuild scripts/module-forms-verify.tsx --bundle --platform=node --jsx=automatic --outfile=E:/CFStage/live-L1-f102cbc/m3-syntax/forms.cjs --log-level=error --loader:.css=empty` then `node --max-old-space-size=256 E:/CFStage/live-L1-f102cbc/m3-syntax/forms.cjs`. Actual components rendered headlessly for local and pinned modules and a native VM in both editors. Checked field counts, protected inputs, false/unset, defaults, description, expression and large group deferral. Pinned service replay below passed including stale writes. 125 live/history plus 111 forms/module/expression/plan/guide tests passed sequentially. git diff --check clean.
+- [ ] Next F2. Exercise nested list/map edits, pending approval through search and credential workflows interactively, then F3 compatible connections. Check keyboard, visual spacing, performance and narrow layouts before retiring any fallback. Static rendering does not verify clicks, CSS or focus. No desktop, full typecheck, installer, merge or discovery. Keep the Phase 6 reuse review.
+
 ## Phase 3 · Pinned service and real module inspection verified
 
 Codex owns integration on codex/live-modules-m1. Desktop E:/CF-live-L1-f102cbc #207 from 2c97e9a02cb through 2591ea27099 (extensions/cloudforge/studio/scripts/module-service-verify.mjs) and 5a494b94e8c (docs/cloudforge/phase-6-module-picker.md). Backend E:/CF-M1-service #92 at c623339b806fdd9fbc289a33f5b5111db41af508 before this handoff-only update. No product or protocol change.
