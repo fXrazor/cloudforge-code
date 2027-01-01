@@ -1,5 +1,15 @@
 # CloudForge Code OSS handoff
 
+## Phase 3 · Disk saves, reopen and Undo
+
+Codex owns codex/live-modules-m1. Desktop E:/CF-live-L1-f102cbc #207 from addf412030f through f28f38ec8b8. Backend E:/CF-M1-service #92 from 676eb5b, handoff only. Keep the drafts stacked.
+
+The original local argument was visible in the form but missing from generated baseContents. Undo could remove it. Studio now records verified exposed literals after inspection, carries them across graph refreshes, checks file values, merges inputs individually and flags competing edits. Cleared stale bindings and guarded the missing catalogue icon case. Owned files in extensions/cloudforge/studio/src are App.tsx, LocalModuleFields.tsx, localInputs.ts and its test, historyRebase.ts, resourceValues.ts, serviceAdapter.ts and sourceConflicts.ts.
+
+Verified 125 live/history tests and 111 form/module/expression/guide/plan tests sequentially with a 256 MB Node heap. Eight esbuild syntax checks and git diff --check passed. Local replay from extensions/cloudforge uses python E:/CFStage/phase3-input-uses/studio-roundtrip.py with adjacent studio-roundtrip.mjs. Temporary files only. The service opened the workspace and returned fresh graph and resource values four times. Real focused batch writes using Studio payloads changed lower(var.prefix) to upper(var.prefix) in compute.tf and eastus to westus in network.tf, restored both originals with two Undo steps and replayed both with Redo. Byte comparisons passed including comments. Child source stayed intact. An intervening disk edit returned STALE_SOURCE without partial writes.
+
+Limits and next check. The existing E:/CloudForge-Backend/service/target/debug/cloudforge-service.exe reports protocol 1 and an all-zero development commit. Replay uses fixture inspection metadata and replays Studio history across reads, with no desktop or persistence claim across app restarts. Repeat against a pinned #92 service with real inspection when available. No full build, installer, merge or deployment.
+
 ## Phase 3 · Multi-file saves and concurrent edits
 
 Codex owns integration on codex/live-modules-m1. Desktop E:/CF-live-L1-f102cbc #207 from 79d7132fbf6 through 3535ac4f898. Backend E:/CF-M1-service #92 at 3b93fef, handoff only. Keep both drafts open.
