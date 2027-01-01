@@ -9,7 +9,7 @@ import { listedRegion } from './regionMatch.ts';
 import type { Architecture, Resource } from './model.ts';
 import { checkDraft } from './model.ts';
 import { resourceDefinition } from './fixture.ts';
-import { editableFields, fieldIssue, resourceFormIssues } from './formDefinition.ts';
+import { editableFields, fieldIssue, resourceFormIssues, settingStateForAttribute } from './formDefinition.ts';
 import { bindingKey, fieldTargetPath, hasRefBinding } from './fieldBindings.ts';
 import { getDef } from './cloudlab-core/catalog/index.ts';
 import { containerConflicts, inheritedReferences, referencedResource, resourceAncestors, resourcePlacement } from './resourceHierarchy.ts';
@@ -111,13 +111,14 @@ export function architectureDiagnostics(architecture:Architecture, liveSchemas?:
 		const inheritedPaths = new Set(inheritedReferences(architecture, resource).map(reference => reference.path.join('.')));
 		for(const field of editableFields(resource,liveSchemas)){
 			if(field.name==='name'){continue;}
-			const setting=Object.keys(resource.settings).find(name=>fieldTargetPath(resource,{kind:'setting',name}).join('.')===field.name);
-			const target=field.name==='location'||field.name==='region'?{kind:'region' as const}:{kind:'setting' as const,name:setting??field.name};
+			const isRegion = field.name === 'location' || field.name === 'region';
+			const state = isRegion ? undefined : settingStateForAttribute(resource, field.name);
+			const target = isRegion ? { kind: 'region' as const } : { kind: 'setting' as const, name: state!.name };
 			// A value configured in Terraform (an expression such as azurerm_resource_group.rg.name) is set, not missing.
-			if(extraFieldValue(resource,target)!==undefined||setOnlyInFile(resource,field.name)){continue;}
-			if(inheritedPaths.has(field.name)||resource.fieldBindings?.[bindingKey(target)]||hasRefBinding(resource.resourceRefs?.[bindingKey(target)])){continue;}
+			if(setOnlyInFile(resource,field.name)||(isRegion?extraFieldValue(resource,target)!==undefined:state!.hasExtra)){continue;}
+			if(inheritedPaths.has(field.name)||(isRegion?resource.fieldBindings?.[bindingKey(target)]||hasRefBinding(resource.resourceRefs?.[bindingKey(target)]):state!.bound)){continue;}
 			// A location the provider fixes (one allowed value, e.g. global) is written as that value, whatever the region.
-			let value=target.kind==='region'?(field.options?.length===1?field.options[0]:listedRegion(resource.region,field.options??[])):resource.settings[setting??field.name]??'';
+			let value=isRegion?(field.options?.length===1?field.options[0]:listedRegion(resource.region,field.options??[])):state!.value;
 			if(!resource.catalogue&&field.type==='list'&&value&&!value.startsWith('[')){value=JSON.stringify([value]);}
 			if(field.type==='bool'&&['Enabled','Disabled'].includes(value)){value=value==='Enabled'?'true':'false';}
 			const issue=fieldIssue(value,field); if(issue){add(resource.id,'error',field.name+': '+issue,field.name);}

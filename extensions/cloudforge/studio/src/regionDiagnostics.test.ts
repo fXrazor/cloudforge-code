@@ -7,6 +7,8 @@ import { readFile } from 'node:fs/promises';
 import { before, test } from 'node:test';
 import { pickedValuePatch } from './additionalTerraform.ts';
 import { ensureTypes, setCatalogReader } from './cloudlab-core/catalog/index.ts';
+import { resourceFormIssues } from './formDefinition.ts';
+import type { LiveSchemaMap } from './liveSchema.ts';
 import { architectureDiagnostics, effectiveLocation, regionMismatchFindings, securityPostureFindings } from './diagnostics.ts';
 import { sampleArchitecture } from './fixture.ts';
 import { createHistory, historyReducer, type Architecture, type Resource } from './model.ts';
@@ -265,7 +267,7 @@ type Values = Record<string, ReturnType<typeof code> | ReturnType<typeof text>>;
 
 before(async () => {
 	setCatalogReader(async file => JSON.parse(await readFile(new URL('../assets/provider-forms/' + file, import.meta.url), 'utf8')));
-	await ensureTypes(['azurerm_resource_group', 'azurerm_linux_virtual_machine', 'azurerm_virtual_network', 'azurerm_subnet']);
+	await ensureTypes(['azurerm_resource_group', 'azurerm_linux_virtual_machine', 'azurerm_virtual_network', 'azurerm_subnet', 'azurerm_storage_account']);
 });
 
 /** A design read from Terraform files, as the app opens it. `parent` is the box a resource stands in. */
@@ -351,4 +353,66 @@ test('without a region, the form knows where to look and which resource should g
 	assert.match(suggestedRegion(alone, 'azure'), /^west ?europe$/i, 'the region the rest of the design shares');
 	const variable = openFiles({ [group]: { attributes: { name: text('rg'), location: code('var.location') } }, [vm]: { attributes: fromGroup } }, { location: undefined });
 	assert.equal(regionOwner(variable, find(variable, vm)), undefined, 'a variable decides, so nothing is overwritten');
+});
+
+test('live provider schemas recognize aliased form settings like Size, Tier, Replication, and Address space', () => {
+	const reqAttr = (name: string, valueType: 'string' | 'listString' = 'string') => ({ name, path: name, access: 'required' as const, valueType, description: '' });
+	const schema = (typeName: string, attributes: ReturnType<typeof reqAttr>[]) => ({
+		providerSource: 'registry.terraform.io/hashicorp/azurerm',
+		providerVersion: '5.16.0',
+		kind: 'resource' as const,
+		typeName,
+		description: '',
+		docsUrl: '',
+		exampleHcl: '',
+		attributes,
+		blocks: [],
+		outputs: [],
+	});
+	const liveSchemas: LiveSchemaMap = {
+		azurerm_linux_virtual_machine: schema('azurerm_linux_virtual_machine', [reqAttr('name'), reqAttr('size')]),
+		azurerm_storage_account: schema('azurerm_storage_account', [reqAttr('account_tier'), reqAttr('account_replication_type')]),
+		azurerm_virtual_network: schema('azurerm_virtual_network', [reqAttr('address_space', 'listString')]),
+	};
+
+	// 1. VM with Size filled via curated alias 'Size' -> zero false 'size: Required value' errors.
+	const withLiteralSize = openFiles({
+		[group]: { attributes: { name: text('az104rg4'), location: text('australiaeast') } },
+		[vm]: { attributes: { ...fromGroup, name: text('az104-vm4-1'), size: text('Standard_B2s_v2') } },
+	});
+	const vmLiteral = find(withLiteralSize, vm);
+	assert.equal(vmLiteral.settings.Size, 'Standard_B2s_v2');
+	assert.ok(!resourceFormIssues(vmLiteral, withLiteralSize.variables, withLiteralSize, liveSchemas).some(issue => issue.startsWith('size:')));
+	assert.ok(!architectureDiagnostics(withLiteralSize, liveSchemas).some(d => d.resourceId === vmLiteral.id && d.path === 'size'));
+
+	// 2. VM with Size bound to var.vm_size on alias key 'Size' (even with empty string setting) -> zero false errors.
+	const withVarSize = openFiles({
+		[group]: { attributes: { name: text('az104rg4'), location: text('australiaeast') } },
+		[vm]: { attributes: { ...fromGroup, name: text('az104-vm4-7'), size: code('var.vm_size') } },
+	}, { vm_size: 'Standard_B2s_v2' });
+	const vmVar = find(withVarSize, vm);
+	assert.ok(!resourceFormIssues(vmVar, withVarSize.variables, withVarSize, liveSchemas).some(issue => issue.startsWith('size:')));
+	assert.ok(!architectureDiagnostics(withVarSize, liveSchemas).some(d => d.resourceId === vmVar.id && d.path === 'size'));
+
+	// 3. VM with Size genuinely empty -> still flags 'size: Required value'.
+	const withEmptySize: Architecture = {
+		...withLiteralSize,
+		resources: withLiteralSize.resources.map(r => r.id === vmLiteral.id ? { ...r, settings: { ...r.settings, Size: '' } } : r),
+	};
+	assert.ok(resourceFormIssues(find(withEmptySize, vm), withEmptySize.variables, withEmptySize, liveSchemas).includes('size: Required value'));
+
+	// 4. Storage Account (Tier / Replication) and VNet (Address space) with live schemas -> zero false errors.
+	const storageAndVnet = openFiles({
+		[group]: { attributes: { name: text('az104rg4'), location: text('australiaeast') } },
+		'azurerm_storage_account.st': { attributes: { ...fromGroup, name: text('az104storage4'), account_tier: text('Standard'), account_replication_type: text('LRS') } },
+		'azurerm_virtual_network.vnet': { attributes: { ...fromGroup, name: text('az104-vnet4'), address_space: code('["10.40.0.0/16"]') } },
+	});
+	const st = find(storageAndVnet, 'azurerm_storage_account.st');
+	const vnet = find(storageAndVnet, 'azurerm_virtual_network.vnet');
+	const vnetWithAliasedCidr: Architecture = {
+		...storageAndVnet,
+		resources: storageAndVnet.resources.map(r => r.id === vnet.id ? { ...r, settings: { ...r.settings, 'Address space': '10.40.0.0/16' }, terraformExtras: undefined } : r),
+	};
+	assert.ok(!resourceFormIssues(st, storageAndVnet.variables, storageAndVnet, liveSchemas).some(i => i.startsWith('account_tier:') || i.startsWith('account_replication_type:')));
+	assert.ok(!resourceFormIssues(find(vnetWithAliasedCidr, 'azurerm_virtual_network.vnet'), vnetWithAliasedCidr.variables, vnetWithAliasedCidr, liveSchemas).some(i => i.startsWith('address_space:')));
 });
