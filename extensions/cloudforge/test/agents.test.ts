@@ -471,7 +471,11 @@ test('agents: agent picker stays fresh-install-safe, rich selection context incl
 		agents: [{ id: 'opencode2', label: 'CloudForge Agent' }, { id: 'codex', label: 'Codex' }],
 		usage: { open: true, percent: 28 }
 	});
+	assert.match(barHtml, /quick-combo has-agent/);
 	assert.match(barHtml, /data-agent-pick/);
+	assert.match(barHtml, /data-pick-agent="codex"/);
+	assert.match(barHtml, /data-run-task="architectureTeam"/);
+	assert.match(barHtml, /data-task-agent-hint>CloudForge Agent</);
 	assert.match(barHtml, /data-action="agentsSplit"/);
 	assert.match(barHtml, /data-action="agentsSkills"/);
 	assert.match(barHtml, /data-action="agentsWorkspaces"/);
