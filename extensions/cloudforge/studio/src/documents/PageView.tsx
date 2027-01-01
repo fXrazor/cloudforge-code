@@ -2,7 +2,7 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { CircleCheckBig, FilePlus2, FileCode2, Folder, Link2, ListTree, LockKeyhole, Plus, Sparkles, Waypoints } from 'lucide-react';
 import { headingIndex } from '../../../src/documents/pageAround.ts';
 import type { PageSummary } from '../../../src/documents/pageLibrary.ts';
@@ -79,7 +79,17 @@ function Page({ page }: { page: OpenPage }) {
 		return [{ label: 'To a page of its own', icon: <FilePlus2/>, go: go('note') }, { label: 'To a new work item', icon: <CircleCheckBig/>, go: go('work') }]; }, [find, path]);
 	const tags = useMemo(() => { const count = new Map<string, number>(); for (const tag of pages.flatMap(item => item.tags)) { count.set(tag, (count.get(tag) ?? 0) + 1); } return [...count].sort((a, b) => b[1] - a[1]).map(([tag]) => tag); }, [pages]);
 	const parts = pages.filter(item => listOf(propertyOf(item, 'part of')).some(name => find(linkedName(name), item.path)?.path === path)); const done = read.tasks.filter(task => task.done).length;
-	const rename = (title: string) => { if (title.trim() && title.trim() !== page.title) { send(); post({ type: 'rename', title: title.trim() }); } };
+	const rename = (title: string) => { const next = title.replace(/\s+/g, ' ').trim(); if (next && next !== page.title) { send(); post({ type: 'rename', title: next }); } };
+	const titleRef = useRef<HTMLTextAreaElement>(null);
+	const fitTitle = (el: HTMLTextAreaElement | null) => { if (!el) { return; } el.style.height = '0px'; el.style.height = `${el.scrollHeight}px`; };
+	useLayoutEffect(() => {
+		const el = titleRef.current;
+		fitTitle(el);
+		if (!el || typeof ResizeObserver === 'undefined') { return undefined; }
+		const ro = new ResizeObserver(() => fitTitle(el));
+		ro.observe(el);
+		return () => ro.disconnect();
+	}, [page.title]);
 	const choices = [...new Set([...pageTypes.map(item => item.id), ...pages.map(item => item.type).filter(Boolean), type.id])];
 
 	return <main className={'page-tab' + (scrolled ? ' is-scrolled' : '')} ref={place} onKeyDown={event => {
@@ -92,7 +102,7 @@ function Page({ page }: { page: OpenPage }) {
 			<button type="button" className="tab-tool" aria-label="Give this page to AI Studio" title={type.id === 'work' ? 'Let AI Studio do this work' : 'Ask AI Studio about this page'} onClick={() => { send(); post({ type: 'ask' }); }}><Sparkles size={16}/></button><button type="button" className="tab-tool" aria-label="Send this page encrypted" title="Send this page as an encrypted file" disabled={!page.body.trim()} onClick={() => { send(); startSending(); }}><LockKeyhole size={16}/></button><button type="button" className="tab-tool" aria-label="Open as text" title="Open the Markdown text" onClick={() => { send(); post({ type: 'text' }); }}><FileCode2 size={16}/></button><i className="page-divide"/>{panes.map(([id, name, Icon]) => { const on = shown.includes(id); const label = (on ? 'Hide ' : 'Show ') + name; return <button key={id} type="button" className="tab-tool" aria-label={label} title={label} aria-pressed={on} onClick={() => { send(); post({ type: 'pane', pane: id }); }}><Icon size={16}/></button>; })}</header>
 		<div className="page-scroll" onScroll={tellReading} onWheel={() => { chosen.current = -1; }}><article className="page-sheet">
 			<div className="page-title">{type.id === 'permanent' && numberOf(page) && <span className="note-number" title="The number of this note">{numberOf(page)}</span>}
-				<input key={page.title} aria-label="Title" placeholder="Untitled" defaultValue={page.title} maxLength={200} disabled={page.readOnly} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur(); place.current?.querySelector<HTMLElement>('.page-text')?.focus(); } else if (event.key === 'Escape') { event.currentTarget.value = page.title; event.currentTarget.blur(); } }} onBlur={event => rename(event.target.value)}/></div>
+				<textarea ref={titleRef} key={page.title} rows={1} aria-label="Title" placeholder="Untitled" defaultValue={page.title} maxLength={200} disabled={page.readOnly} onInput={event => fitTitle(event.currentTarget)} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur(); place.current?.querySelector<HTMLElement>('.page-text')?.focus(); } else if (event.key === 'Escape') { event.currentTarget.value = page.title; fitTitle(event.currentTarget); event.currentTarget.blur(); } }} onBlur={event => rename(event.target.value)}/></div>
 			<PageProperties key={page.type} type={type.id} path={path} properties={page.properties} locked={page.readOnly} save={(key, value) => { send(); post({ type: 'property', key, ...(value === undefined ? {} : { value }) }); }}/>
 			{(type.id === 'work' || parts.length > 0) && <Parts parts={parts} name={nameOf(path)} locked={page.readOnly}/>}
 			{isNote(type.id) && <NoteStrip path={path} type={type.id} locked={page.readOnly} before={send}/>}
