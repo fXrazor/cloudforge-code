@@ -132,3 +132,54 @@ test('light lines: container lines and a shared service\'s lines show only while
 	assert.equal(picked.connections.get('vm->rg')?.flowing, true);
 	assert.equal(designEdgePresentation({ connections }, [], { ...options, selectedIds: ['law'] }).connections.get('c->law')?.visible, true);
 });
+
+test('multi-VM stacks (NIC -> VM -> Disk -> Attachment) lay out in clean aligned horizontal rows on Turn 1', () => {
+	const count = 6;
+	const nodes = [
+		node('azurerm_resource_group', 'rg'),
+		node('azurerm_virtual_network', 'vnet'),
+		node('azurerm_subnet', 'snet'),
+		...Array.from({ length: count }, (_, i) => {
+			const n = i + 1;
+			return [
+				node('azurerm_network_interface', `nic_${n}`),
+				node('azurerm_linux_virtual_machine', `vm_${n}`),
+				node('azurerm_managed_disk', `disk_${n}`),
+				node('azurerm_virtual_machine_data_disk_attachment', `attach_${n}`),
+			];
+		}).flat(),
+	];
+	const edges = [
+		...uses('azurerm_virtual_network.vnet', 'azurerm_resource_group.rg'),
+		...uses('azurerm_subnet.snet', 'azurerm_virtual_network.vnet', 'azurerm_resource_group.rg'),
+		...Array.from({ length: count }, (_, i) => {
+			const n = i + 1;
+			return [
+				...uses(`azurerm_network_interface.nic_${n}`, 'azurerm_resource_group.rg', 'azurerm_subnet.snet'),
+				...uses(`azurerm_linux_virtual_machine.vm_${n}`, 'azurerm_resource_group.rg', `azurerm_network_interface.nic_${n}`),
+				...uses(`azurerm_managed_disk.disk_${n}`, 'azurerm_resource_group.rg'),
+				...uses(`azurerm_virtual_machine_data_disk_attachment.attach_${n}`, `azurerm_linux_virtual_machine.vm_${n}`, `azurerm_managed_disk.disk_${n}`),
+			];
+		}).flat(),
+	];
+	const { architecture } = projectGraphSnapshotToArchitecture({
+		workspaceId: 'w', architectureId: 'a', architectureName: 'Six VMs', sourceRevision: '2'.repeat(64),
+		status: 'complete', nodes, edges, diagnostics: [],
+	});
+	assertTidy(architecture);
+	const pos = (id: string) => architecture.resources.find(r => r.id === id)!.positions.visual;
+	const nicXs = new Set<number>(), vmXs = new Set<number>(), diskXs = new Set<number>(), attachXs = new Set<number>();
+	for (let n = 1; n <= count; n++) {
+		const nic = pos(`azurerm_network_interface.nic_${n}`);
+		const vm = pos(`azurerm_linux_virtual_machine.vm_${n}`);
+		const disk = pos(`azurerm_managed_disk.disk_${n}`);
+		const attach = pos(`azurerm_virtual_machine_data_disk_attachment.attach_${n}`);
+		assert.ok(nic.x < vm.x && vm.x < disk.x && disk.x < attach.x, `row ${n} must flow NIC -> VM -> Disk -> Attachment: ${JSON.stringify({ nic, vm, disk, attach })}`);
+		assert.equal(nic.y, vm.y, `row ${n} NIC and VM must share the same row`);
+		assert.equal(vm.y, disk.y, `row ${n} VM and Disk must share the same row`);
+		assert.equal(disk.y, attach.y, `row ${n} Disk and Attachment must share the same row`);
+		nicXs.add(nic.x); vmXs.add(vm.x); diskXs.add(disk.x); attachXs.add(attach.x);
+	}
+	// All 6 rows sit in 4 single clean vertical columns (no 3+3 sub-column wrapping that crosses lines).
+	assert.deepEqual([nicXs.size, vmXs.size, diskXs.size, attachXs.size], [1, 1, 1, 1]);
+});

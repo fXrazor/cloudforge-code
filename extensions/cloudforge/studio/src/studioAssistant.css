@@ -77,6 +77,9 @@
 .agent-code-note pre { max-height:180px; overflow:auto; padding:8px; border-radius:8px; background:var(--input); }
 .agent-changed-line { background:#10b98130; box-shadow:inset 3px 0 #10b981; }
 .agent-news button:hover { background:var(--hover); }
+.agent-cursor { transition: transform .45s cubic-bezier(.2, .7, .2, 1), opacity .5s ease; }
+.agent-cursor.is-idle { opacity:0; }
+@media (prefers-reduced-motion:reduce) { .agent-cursor { transition:none; } }
 
 /* The conversation, with the same parts as AI Studio in the side panel. */
 .sa-thread .msg { margin:8px 0; }

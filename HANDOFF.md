@@ -1,18 +1,22 @@
 # CloudForge Code OSS handoff
 
-## Stop canvas clicks from zooming, prevent agent cursor replay on drag, and clarify Restore Center undo, 1 January 2027
+## Canvas click camera fix, Turn-1 multi-VM row layout, and live agent cursor & batch polish, 1 January 2027
 
-Antigravity, branch `fXrazor/stop-canvas-click-zoom` (worktree `E:\Orca\CloudForge-Code\wrasse`, Draft PR #217, not merged, no installer built).
+Antigravity, branch `fXrazor/stop-canvas-click-zoom` (worktree `E:\Orca\CloudForge-Code\wrasse`, Draft PR #217, not merged, no installer built). Deliberately leaves Restore Center / live-restore / save-sync files untouched so Codex's Phase 3 live-restore work stays conflict-free.
 
 - **Canvas click zoom fix (`studio/src/App.tsx`, `studio/src/DesignCanvas.tsx`, `studio/src/canvasStaysPut.test.ts`):**
   - Removed `setPendingFocusId(id)` from `openResource(id)` (added in `966788b`) so direct clicks on the canvas only select the resource and open its form without moving or zooming the viewport, and cleared `autoFit.current` in `onNodeClick` so an immediate post-load click never triggers a delayed resize-refit.
   - Added `revealResource(id)` (`openResource(id); setPendingFocusId(id);`) and wired it to explicit side-panel navigation (`ArchitectureOverview` `onSelect`, `ResourceFields` `onRevealResource`, `VariablePanel` `onNavigate`), preserving zoom-to-resource for Explorer / Agents `selectNode`, Issues/Deploy reveal, and the inspector's **Focus selected resource** button.
-- **Stop agent cursor walk replaying when moving blocks (`studio/src/agentPlayers.ts`, `studio/src/AgentPlayers.tsx`, `studio/src/agentPlayers.test.ts`):**
-  - `AgentCursor` previously keyed its walk state on the spatially-sorted `at.join(' ')`, so dragging any block past another block changed `inDrawingOrder` and reset `stop` to `0`, replaying the entire LLM cursor walk on every drag.
-  - Added position-independent `walkRoundKey(at)` (`[...new Set(at)].sort().join('\0')`) and froze the walk path per round in `AgentCursor`, so moving blocks never replays the agent's moves or jumps the cursor.
-- **Clearer Restore Center undo cue for agent `.tf` file writes (`studio/src/AgentNews.tsx`, `studio/src/SessionHistory.tsx`):**
-  - Labelled the Restore Center button on the `AgentNews` banner (`Restore Center`) and clarified in Session History's `Start of session` note that blocks written to `.tf` files by agents or external edits are rolled back in the Restore Center (while `Ctrl+Z` undoes canvas session edits).
-- **Checks:** Studio `corepack pnpm run check` (`tsc --noEmit`, 0 errors), `canvasStaysPut.test.ts`, `agentPlayers.test.ts`, full Studio `corepack pnpm test`, and `node build.ts --stage-media`. Not run: packaged Windows installer.
+- **Idle agent cursor auto-fade & stop cursor walk replay on drag (`studio/src/agentPlayers.ts`, `studio/src/AgentPlayers.tsx`, `studio/src/studioAssistant.css`, `studio/src/agentPlayers.test.ts`):**
+  - Added position-independent `walkRoundKey(at)` and froze each walk path per round in `AgentCursor` so dragging blocks on the canvas never re-sorts `at` and replays the LLM's cursor animation.
+  - Added gentle auto-fade (`CURSOR_IDLE_FADE_MS = 15_000`, `.agent-cursor.is-idle` `opacity: 0`, `prefers-reduced-motion` guarded) after an agent finishes its walk unless the user is actively following it; the cursor immediately returns when the agent starts a new edit or status update.
+- **Smarter Turn-1 placement for multi-VM / companion resource stacks (`studio/src/autoLayout.ts`, `studio/src/autoLayout.test.ts`):**
+  - Added layout-only `withCompanionOrder()` pairing compute hosts ahead of disks connected through data-disk/volume attachments so Turn-1 layout flows left-to-right (`NIC → VM → Disk → Attachment`) instead of stacking VMs and disks in one column.
+  - Kept connected multi-layer dependency pipelines unwrapped into single clean columns up to `LAYOUT.parallelRowCap` (12 rows) so 6-VM stacks align into 6 straight horizontal rows with zero crossed sub-column arrows on Turn 1, and switched tie-break sorting to natural numeric order (`vm_2` before `vm_10`).
+- **Don't drop valid batch edits on partial benign no-ops & clearer Restore Center cue (`studio/src/agentCanvas.ts`, `studio/src/agentCanvas.test.ts`, `studio/src/AgentNews.tsx`, `studio/src/SessionHistory.tsx`):**
+  - Fixed `agentOnCanvas` so a mixed edit batch where one edit is already in place (e.g., `lay_out` returning "already laid out") still applies the remaining real edits in the same call instead of silently returning `unchanged: true`.
+  - Labelled the Restore Center button on `AgentNews` and clarified Session History's `Start of session` note.
+- **Checks:** Studio `corepack pnpm run check` (`tsc --noEmit`, 0 errors), `autoLayout.test.ts`, `agentCanvas.test.ts`, `agentPlayers.test.ts`, `canvasStaysPut.test.ts`, full Studio `corepack pnpm test`, and `node build.ts --stage-media`. Not run: packaged Windows installer.
 
 ## Windows x64 installer built from merged 31 December 2026 baseline (`9a18182`)
 

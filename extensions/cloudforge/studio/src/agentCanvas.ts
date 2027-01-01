@@ -134,21 +134,27 @@ export function agentOnCanvas(architecture: Architecture, call: AgentCanvasCall,
 			const edits = Array.isArray(call.request.edits) ? call.request.edits : []; if (!edits.length) { return refuse('There are no edits.'); }
 			const result = applyEdits(architecture, edits, setup);
 			if (result.problems.length) {
-				if (result.problems.every(problem => /already (?:laid out|looks like that|stands? like that|lined up|fits|in that|aligned)/i.test(problem))) {
-					const existingProblems = boardProblems(architecture);
-					return {
-						answer: {
-							applied: true,
-							unchanged: true,
-							done: [],
-							touched: [],
-							remainingHardToRead: existingProblems.length,
-							...(existingProblems.length ? { layout: readable(architecture, existingProblems) } : {}),
-							note: 'The canvas already matches this layout — no further edits needed.'
-						}
-					};
+				const benignNoOp = (problem: string) => /already (?:laid out|looks like that|stands? like that|lined up|fits|in that|aligned|there|has that size|at that angle|on the open canvas)/i.test(problem);
+				if (result.problems.every(benignNoOp)) {
+					// If every edit in the call was a no-op, report unchanged cleanly; if other edits in the
+					// same batch actually changed the canvas, keep going and apply them instead of dropping them!
+					if (result.architecture === architecture) {
+						const existingProblems = boardProblems(architecture);
+						return {
+							answer: {
+								applied: true,
+								unchanged: true,
+								done: [],
+								touched: [],
+								remainingHardToRead: existingProblems.length,
+								...(existingProblems.length ? { layout: readable(architecture, existingProblems) } : {}),
+								note: 'The canvas already matches this layout — no further edits needed.'
+							}
+						};
+					}
+				} else {
+					return refuse('Nothing was changed, because some edits cannot be done.', result.problems);
 				}
-				return refuse('Nothing was changed, because some edits cannot be done.', result.problems);
 			}
 			const terraform = result.lines.find(line => line.terraform); if (terraform) { return refuse(`“${terraform.text}” changes Terraform. Use cloudforge_live_edit for that, and this tool for the drawing.`); }
 			const before = new Set([...architecture.resources, ...architecture.items].map(item => item.id)); const after = new Set([...result.architecture.resources, ...result.architecture.items].map(item => item.id));

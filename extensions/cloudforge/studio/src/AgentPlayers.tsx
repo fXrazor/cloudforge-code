@@ -6,7 +6,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Panel, useReactFlow, useViewport, ViewportPortal } from '@xyflow/react';
 import { MousePointer2 } from 'lucide-react';
-import { inDrawingOrder, playerPlaces, walkRoundKey, type PlayerBox } from './agentPlayers.ts';
+import { CURSOR_IDLE_FADE_MS, inDrawingOrder, playerPlaces, walkRoundKey, type PlayerBox } from './agentPlayers.ts';
 import type { Architecture } from './model.ts';
 import type { HostCanvasAgentPlayer } from './webviewBridge.ts';
 
@@ -17,8 +17,8 @@ const stepMs = (blocks: number) => Math.min(180, 2400 / blocks);
 /** Where the arrow points in a block. In a large container it stays near the name. */
 const tip = (box: PlayerBox) => ({ x: box.x + Math.min(box.width * 0.7, 160), y: box.y + Math.min(box.height * 0.7, 70) });
 
-/** The arrow of one agent. It goes past every block the agent changed and waits at the last. */
-function AgentCursor({ player: { agent, colour, at }, boxOf, zoom }: { player: HostCanvasAgentPlayer; boxOf: BoxOf; zoom: number }) {
+/** The arrow of one agent. It goes past every block the agent changed, waits at the last, then gently fades once idle. */
+function AgentCursor({ player: { agent, colour, doing, at }, boxOf, zoom, followed }: { player: HostCanvasAgentPlayer; boxOf: BoxOf; zoom: number; followed: boolean }) {
 	// Key on the set of addresses (not their current spatial order) and freeze the walk path for this
 	// round so dragging a block on the canvas later never re-sorts `at` and replays the agent's walk.
 	const round = walkRoundKey(at);
@@ -27,15 +27,22 @@ function AgentCursor({ player: { agent, colour, at }, boxOf, zoom }: { player: H
 	const path = frozen.current.path;
 	const [walk, setWalk] = useState({ round, stop: 0 });
 	const stop = walk.round === round ? walk.stop : 0;
+	const [idle, setIdle] = useState(false);
 	useEffect(() => {
 		if (stop >= path.length - 1) { return; }
 		const timer = setTimeout(() => setWalk({ round, stop: stop + 1 }), stepMs(path.length));
 		return () => clearTimeout(timer);
 	}, [round, stop, path.length]);
+	useEffect(() => {
+		setIdle(false);
+		if (followed || stop < path.length - 1 || !path.length) { return; }
+		const timer = setTimeout(() => setIdle(true), CURSOR_IDLE_FADE_MS);
+		return () => clearTimeout(timer);
+	}, [round, doing, followed, stop, path.length]);
 	const box = path.length ? boxOf(path[stop]) : undefined;
 	if (!box) { return null; }
 	const { x, y } = tip(box);
-	return <div className={'agent-cursor colour-' + colour} style={{ transform: `translate(${x}px, ${y}px)` }} aria-hidden="true">
+	return <div className={'agent-cursor colour-' + colour + (idle ? ' is-idle' : '')} style={{ transform: `translate(${x}px, ${y}px)` }} aria-hidden="true">
 		<div style={{ transform: `scale(${1 / zoom})` }}><MousePointer2 size={20}/><span>{agent}</span></div>
 	</div>;
 }
@@ -62,7 +69,7 @@ export function AgentPlayers({ players, boxOf }: { players: readonly HostCanvasA
 		return () => { canvas.removeEventListener('wheel', stop, true); canvas.removeEventListener('pointerdown', stop, true); };
 	}, [followed]);
 	return <>
-		<ViewportPortal>{players.map(player => <AgentCursor key={player.agent} player={player} boxOf={boxOf} zoom={zoom}/>)}</ViewportPortal>
+		<ViewportPortal>{players.map(player => <AgentCursor key={player.agent} player={player} boxOf={boxOf} zoom={zoom} followed={followed === player.agent}/>)}</ViewportPortal>
 		<Panel ref={list} position="top-right" className="agent-players nopan nowheel" role="group" aria-label="Agents on this canvas">
 			{players.map(({ agent, colour, doing, at }) => {
 				const follows = followed === agent; const somewhere = at.some(address => boxOf(address));
