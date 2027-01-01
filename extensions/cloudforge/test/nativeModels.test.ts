@@ -37,10 +37,12 @@ test('a refused request says why without repeating CLI output', () => {
 	assert.deepEqual([
 		nativeFailure(claude, JSON.stringify({ is_error: true, result: 'Failed to authenticate. API Error: 401 Invalid bearer token' }), ''),
 		nativeFailure(codex, '', 'ERROR: You’ve hit your usage limit. Upgrade or try again at Dec 27th, 2026 9:23 AM.'),
+		nativeFailure(claude, JSON.stringify({ is_error: true, result: 'API Error: Connection refused (ECONNREFUSED) http://127.0.0.1:1/secret' }), ''),
 		nativeFailure(codex, '', 'something secret'),
 	], [
 		'Claude Code was refused sign-in (401). Check the account in the agent settings.',
 		'Codex has reached its usage limit. It resets Dec 27th, 2026 9:23 AM.',
+		'Claude Code could not connect. If its settings name a gateway on this computer (ANTHROPIC_BASE_URL), start that gateway and try again, or choose another model.',
 		undefined,
 	]);
 });

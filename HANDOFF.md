@@ -1,5 +1,15 @@
 # CloudForge Code OSS handoff
 
+## OpenCode in CloudForge Agents finds its sign-ins and models again, 1 January 2027
+
+Branch `claude/project-thread-r3vdqe`, with a cloudforge-agent pull request from the branch of the same name. No installer built. The installer of 31 December (`9a18182`) still has the fault.
+
+- **Fault of ours, since 28 December (decision 72):** CloudForge Agents started an installed OpenCode with `OPENCODE_DB=opencode-cloudforge.db`. OpenCode 2 keeps its sign-ins in that file, so it had no account and no models. Its background server is shared, so the person's own OpenCode could lose its models as well until that server was restarted. Reproduced with the OpenCode source in cloudforge-agent: with the usual file a chat lists the model, with the other file it says "No models are available".
+- **Fix:** the setting is no longer made, and `ownSignIns` (`agentsModel.ts`) takes it away on the next start where it was made (decision 87). Chats from before stay in `opencode-cloudforge.db` and cannot be continued without that setting.
+- **Not ours:** `ECONNREFUSED` with a Claude model. Claude Code's `settings.json` on that PC names the gateway `http://127.0.0.1:31415`, which was not running. The agent and the workbench now say so (`own-sign-in.ts` in cloudforge-agent, `nativeFailure` here). The address itself is left alone.
+- **Search over all models:** it reads the lists of all agents that can chat and shows the best 60. What was missing came from the OpenRouter limit (lifted in #187) and from OpenCode's empty list.
+- **Not tried:** Windows, and a real OpenCode 2 account.
+
 ## Windows x64 installer built from merged 31 December 2026 baseline (`9a18182`)
 
 Antigravity, built from clean staging worktrees under `E:\CFStage` after merging `cloudforge-code` PR #206, PR #214, and PR #215, `cloudforge-backend` PR #93 and PR #94, `cloudforge-agent` PR #48, and `cloudforge-orca` PR #15 and PR #16.

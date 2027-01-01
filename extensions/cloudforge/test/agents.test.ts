@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import test from 'node:test';
 import { Agents, type AgentsArchitecture, type AgentsHost } from '../src/aiStudio/agents.ts';
-import { AGENT_COLOURS, agentCalls, agentColour, agentConfig, agentTaskLaunch, agentsLayout, buildSelectionContext, externalAgentChoices, externalAgentLabels, isDefaultOrcaWorkspaceDir, isIsolatedWorktreePath, loopbackUrl, agentInFront, agentOf, canvasMarks, canvasPlayers, mcpServerName, mergeRoom, parseLiveRoom, parseReady, parseRuntime, serverArgs, serverEnvironment, EMPTY_ROOM, withWorking, type AgentsView, type LiveRoom } from '../src/aiStudio/agentsModel.ts';
+import { AGENT_COLOURS, agentCalls, agentColour, agentConfig, agentTaskLaunch, agentsLayout, buildSelectionContext, externalAgentChoices, externalAgentLabels, isDefaultOrcaWorkspaceDir, isIsolatedWorktreePath, loopbackUrl, agentInFront, agentOf, canvasMarks, canvasPlayers, mcpServerName, mergeRoom, ownSignIns, parseLiveRoom, parseReady, parseRuntime, serverArgs, serverEnvironment, EMPTY_ROOM, withWorking, type AgentsView, type LiveRoom } from '../src/aiStudio/agentsModel.ts';
 import { renderAgents, renderAgentsBar, renderAgentsUsage } from '../src/aiStudio/agentsView.ts';
 import { builtInOrca, localContexts, OrcaRun } from '../src/aiStudio/orca.ts';
 
@@ -162,7 +162,7 @@ test('agents: start, share, live editing and stop leave nothing behind', async (
 		assert.equal(await b.agents.address(), 'http://127.0.0.1:4100/web-index.html#pairing=first');
 		assert.equal(await b.agents.address(), 'http://127.0.0.1:4100/web-index.html#pairing=again');
 		assert.ok(b.sent().some(([method, p]) => method === 'settings.mutateAgentLaunch' && p.choice === 'ask'), 'agents ask before they act');
-		assert.ok(b.sent().some(([, p]) => p.agent === 'opencode' && p.name === 'OPENCODE_DB'), 'chats with an installed OpenCode stay out of its own list');
+		assert.ok(!b.sent().some(([, p]) => p.agent === 'opencode' && p.name === 'OPENCODE_DB'), 'an installed OpenCode keeps its own file, with its sign-ins');
 		assert.ok(!b.sent().some(([, p]) => p.type === 'availability'), 'and it stays on offer');
 		assert.ok(b.sent().some(([method, p]) => method === 'worktree.activate' && p.worktree === 'id:tree'));
 		assert.deepEqual([await b.agents.chosenFolder('tree'), await b.agents.chosenFolder('other')], [undefined, 'C:\\other']);
@@ -351,6 +351,22 @@ test('agents: agentCalls forwards OPENCODE_CLAUDE_PATH without overriding CloudF
 	const env = new Map(calls.filter(c => c.params.type === 'environment-set').map(c => [String(c.params.name), String(c.params.value)]));
 	assert.equal(env.get('OPENCODE_CLAUDE_PATH'), 'C:\\claude\\cli.js');
 	assert.equal(env.get('OPENCODE_CONFIG'), '/data/engine.json');
+});
+
+test('agents: an installed OpenCode gets its sign-ins back where an earlier version gave it another file', async () => {
+	const removed = async (file: string) => {
+		const b = bench({ FAKE_AGENTS_SETTINGS: JSON.stringify({ agentDefaultEnv: { opencode: { OPENCODE_DB: file, KEPT: '1' } } }) });
+		try {
+			await b.agents.show();
+			return b.sent().filter(([, p]) => p.agent === 'opencode').map(([, p]) => [p.type, p.name]);
+		} finally {
+			await b.agents.stop();
+			rmSync(b.root, { recursive: true, force: true });
+		}
+	};
+	assert.deepEqual(await removed('opencode-cloudforge.db'), [['environment-remove', 'OPENCODE_DB']]);
+	assert.deepEqual(await removed('my-own.db'), [], 'a file the person chose stays');
+	assert.deepEqual([undefined, {}, { settings: { agentDefaultEnv: { opencode: null } } }].map(ownSignIns), [[], [], []]);
 });
 
 test('agents: a joined window does not overwrite the owning window engine.json or model-key', async () => {

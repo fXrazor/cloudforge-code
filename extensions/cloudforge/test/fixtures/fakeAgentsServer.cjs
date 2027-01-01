@@ -21,6 +21,7 @@ const groups = [];
 let next = 1;
 const answers = {
 	'status.get': () => ({}),
+	'settings.get': () => ({ settings: process.env.FAKE_AGENTS_SETTINGS ? JSON.parse(process.env.FAKE_AGENTS_SETTINGS) : {} }),
 	'repo.add': p => ({ repo: { id: 'repo:' + p.path } }),
 	'projectGroup.list': () => ({ groups }),
 	'projectGroup.create': p => { groups.push({ id: 'group:' + p.name, name: p.name }); return { group: groups.at(-1) }; },
