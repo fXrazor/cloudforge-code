@@ -196,11 +196,24 @@ export const FIRST_START_CALLS: Readonly<Record<string, readonly RpcCall[]>> = {
 		{ method: 'settings.mutateAgentLaunch', params: { type: 'default', agent: AGENT } },
 		{ method: 'settings.update', params: { botsEnabled: false } }
 	],
-	// The OpenCode a person installed can work here too. Its chats go into a file of their own beside its usual one: else each
-	// chat about an architecture shows up in the OpenCode app, among all their other work. The name is one that Orca looks for.
-	'own-chats': [{ method: 'settings.mutateAgentLaunch', params: { type: 'environment-set', agent: 'opencode', name: 'OPENCODE_DB', value: 'opencode-cloudforge.db' } }],
 	'opens-chats': [{ method: 'settings.update', params: { agentDefaultSurface: 'chat' } }]
 };
+
+/** Between 28 December 2026 and 1 January 2027 CloudForge gave the OpenCode a person installed this chat file of its own. */
+const SEPARATE_CHATS = 'opencode-cloudforge.db';
+
+/**
+ * Takes that file away again. OpenCode 2 keeps its sign-ins in the same file as its chats, so with another file it had no
+ * account and no models here. And its background server is shared: started from here, it also answered the person's own
+ * OpenCode, which then looked signed out too. A file the person chose themselves stays.
+ */
+export function ownSignIns(settings: unknown): RpcCall[] {
+	const all = isRecord(settings) && isRecord(settings.settings) ? settings.settings : settings;
+	const environments = isRecord(all) && isRecord(all.agentDefaultEnv) ? all.agentDefaultEnv : {};
+	const own = isRecord(environments.opencode) ? environments.opencode : {};
+	return Object.entries(own).filter(([name, value]) => name.toUpperCase() === 'OPENCODE_DB' && value === SEPARATE_CHATS)
+		.map(([name]) => ({ method: 'settings.mutateAgentLaunch', params: { type: 'environment-remove', agent: 'opencode', name } }));
+}
 
 export type AgentQuickTask = 'review' | 'fixIssues' | 'tidyCanvas' | 'organizeFiles' | 'architectureTeam' | 'selectedBlock';
 

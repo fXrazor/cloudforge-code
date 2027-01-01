@@ -56,6 +56,9 @@ export function nativeFailure(model: NativeModel, stdout: string, stderr: string
 	if (/\b401\b|failed to authenticate|invalid (bearer token|api key)/i.test(text)) {
 		return model.label + ' was refused sign-in (401). ' + 'Check the account in the agent settings.';
 	}
+	if (model.command === 'claude' && /ECONNREFUSED|connection refused/i.test(text)) {
+		return model.label + ' could not connect. If its settings name a gateway on this computer (ANTHROPIC_BASE_URL), start that gateway and try again, or choose another model.';
+	}
 	return undefined;
 }
 
