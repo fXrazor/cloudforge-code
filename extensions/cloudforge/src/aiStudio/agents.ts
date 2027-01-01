@@ -102,6 +102,10 @@ export class Agents {
 	private readonly canvasTaken = new Set<string>();
 	/** Last processed `created` event sequence per architecture so switching architectures never skips creations. */
 	private readonly seenCreatedSeq = new Map<string, number>();
+	/** Grants issued or renewed during this CloudForge process (so stale shared.json entries from an earlier run are always verified). */
+	private readonly verifiedGrants = new Set<string>();
+	/** Architectures whose MCP server has been verified & registered in Orca during this run (`architectureId -> serverId`). */
+	private readonly sharedThisRun = new Map<string, string>();
 	private startedAt = 0;
 	private detected: readonly string[] = [];
 	private choices: readonly AgentChoice[] = [{ id: 'opencode2', label: 'CloudForge Agent' }];
@@ -139,6 +143,11 @@ export class Agents {
 	}
 
 	get running(): boolean { return this.state === 'ready'; }
+
+	/** True when this architecture's MCP server has been verified and registered in the running Agents server. */
+	isShared(architectureId: string | undefined): boolean {
+		return !!architectureId && this.running && this.sharedThisRun.has(architectureId);
+	}
 
 	get detectedAgents(): readonly string[] { return this.detected; }
 
@@ -186,6 +195,8 @@ export class Agents {
 			await mkdir(path.dirname(this.file('x')), { recursive: true, mode: 0o700 });
 			const server = await startAgents(layout, this.dataDir, this.host.environment);
 			this.server = server;
+			this.verifiedGrants.clear();
+			this.sharedThisRun.clear();
 			if (server.owned) {
 				await this.takeAwayAll(server);
 				await this.offerEngine(server);
@@ -226,6 +237,8 @@ export class Agents {
 		const again = joined || Date.now() - this.startedAt >= STARTS_AGAIN_MS;
 		const used = !!this.shown;
 		this.server = undefined;
+		this.verifiedGrants.clear();
+		this.sharedThisRun.clear();
 		this.detected = [];
 		this.choices = [{ id: 'opencode2', label: 'CloudForge Agent' }];
 		this.forgetLive();
@@ -393,20 +406,38 @@ export class Agents {
 
 	/** Brings the open architecture to the front and lets its agents read it. One after the other, so the last one opened stays. */
 	show(): Promise<void> {
-		return this.showing = this.showing.catch(() => undefined).then(() => this.showOpen());
+		return this.showing = this.showing.catch(() => undefined).then(async () => { await this.showOpen(false); });
 	}
 
-	private async showOpen(): Promise<void> {
+	/** Force-rebinds the open architecture's MCP server in Orca and re-attaches the live canvas bridge. */
+	async reconnect(): Promise<{ readonly reconnected: boolean; readonly serverName?: string; readonly liveRestored: boolean; readonly error?: string }> {
+		let outcome: { readonly reconnected: boolean; readonly serverName?: string; readonly liveRestored: boolean; readonly error?: string } = { reconnected: false, liveRestored: false };
+		await (this.showing = this.showing.catch(() => undefined).then(async () => {
+			outcome = await this.showOpen(true);
+		}));
+		return outcome;
+	}
+
+	private async showOpen(forceShare: boolean): Promise<{ readonly reconnected: boolean; readonly serverName?: string; readonly liveRestored: boolean; readonly error?: string }> {
 		const server = await this.start();
 		// Asked after the start: that takes seconds, and by then another architecture can be open.
 		const architecture = this.host.architecture();
-		if (!server || !architecture) { return; }
+		if (!server || !architecture) {
+			return { reconnected: false, liveRestored: false, error: !server ? (this.message || 'CloudForge Agents is not running.') : 'Open an architecture in CloudForge first.' };
+		}
 		try {
 			const repoId = await this.project(server, architecture);
 			const before = (await this.read<Shared>('shared.json'))[architecture.architectureId]?.grantId;
-			const shared = await this.shareWith(server, architecture, repoId);
-			// Shared again after half a day: what the person allowed for this run moves to the new grant.
-			if (this.live?.architectureId === architecture.architectureId && shared.grantId !== before && !(await this.host.call('setMcpGrantLive', { grantId: shared.grantId, live: true })).ok) { this.forgetLive(); }
+			const shared = await this.shareWith(server, architecture, repoId, forceShare);
+			// Shared again after half a day or after reconnect: move live editing onto the fresh grant.
+			let liveRestored = false;
+			if (this.live?.architectureId === architecture.architectureId && (forceShare || shared.grantId !== before)) {
+				if ((await this.host.call('setMcpGrantLive', { grantId: shared.grantId, live: true })).ok) {
+					liveRestored = true;
+				} else {
+					this.forgetLive();
+				}
+			}
 			const { worktrees } = await server.call<{ worktrees: { id: string; repoId: string }[] }>('worktree.list', {});
 			this.worktree = worktrees.find(w => w.repoId === repoId)?.id;
 			await this.focus();
@@ -422,11 +453,15 @@ export class Agents {
 				this.draw(prev);
 			}
 			this.shown = architecture;
-			if (!this.live && this.host.canvas) { this.scheduleWatch(); }
+			if (this.host.canvas) { this.scheduleWatch(); }
+			this.host.changed();
+			return { reconnected: true, serverName: shared.name, liveRestored };
 		} catch (error) {
-			this.message = error instanceof Error ? error.message : String(error);
+			const msg = error instanceof Error ? error.message : String(error);
+			this.message = msg;
+			this.host.changed();
+			return { reconnected: false, liveRestored: false, error: msg };
 		}
-		this.host.changed();
 	}
 
 	/** Launches a focused native Orca agent chat tab on the active architecture with a pre-built task prompt. */
@@ -476,18 +511,27 @@ export class Agents {
 		}
 	}
 
-	private async shareWith(server: AgentsServer, architecture: AgentsArchitecture, repoId: string): Promise<Shared> {
+	private async shareWith(server: AgentsServer, architecture: AgentsArchitecture, repoId: string, force = false): Promise<Shared> {
+		const name = mcpServerName(architecture.name, architecture.architectureId);
 		const all = await this.read<Shared>('shared.json');
 		const known = all[architecture.architectureId];
-		if (known && (Date.now() - known.at < SHARE_AGAIN_MS || await this.renew(architecture.architectureId, known))) { return known; }
+		const { servers } = await server.call<{ servers: { id: string; name: string }[] }>('mcpServers.list', {});
+		const stillInCatalog = !!known && servers.some(entry => entry.id === known.serverId && entry.name === name);
+		if (!force && known && stillInCatalog) {
+			const freshHere = (!server.owned || this.verifiedGrants.has(known.grantId)) && Date.now() - known.at < SHARE_AGAIN_MS;
+			if (freshHere || await this.renew(architecture.architectureId, known)) {
+				this.verifiedGrants.add(known.grantId);
+				this.sharedThisRun.set(architecture.architectureId, known.serverId);
+				return known;
+			}
+		}
 		const issued = await this.host.share(architecture);
 		if (!issued) { throw new Error('CloudForge could not share this architecture with the agents.'); }
 		if (known) { await this.takeAway(server, known); }
-		const name = mcpServerName(architecture.name, architecture.architectureId);
 		try {
-			// An entry that CloudForge no longer knows of, for example after a crash, would block the name for good.
-			const { servers } = await server.call<{ servers: { id: string; name: string }[] }>('mcpServers.list', {});
-			for (const left of servers.filter(entry => entry.name === name)) { await server.call('mcpServers.remove', { id: left.id }); }
+			// An entry that CloudForge no longer knows of, for example after a crash or restart, would block the name for good.
+			const latest = known ? (await server.call<{ servers: { id: string; name: string }[] }>('mcpServers.list', {})).servers : servers;
+			for (const left of latest.filter(entry => entry.name === name)) { await server.call('mcpServers.remove', { id: left.id }); }
 			const engine = this.host.engine();
 			const launch = {
 				...issued.launch,
@@ -500,6 +544,8 @@ export class Agents {
 			};
 			const added = await server.call<{ server: { id: string } }>('mcpServers.add', mcpServerParams(name, launch, repoId));
 			const shared: Shared = { name, serverId: added.server.id, grantId: issued.grantId, at: Date.now() };
+			this.verifiedGrants.add(shared.grantId);
+			this.sharedThisRun.set(architecture.architectureId, shared.serverId);
 			await this.replace('shared.json', { ...await this.read<Shared>('shared.json'), [architecture.architectureId]: shared });
 			return shared;
 		} catch (error) {
@@ -511,6 +557,7 @@ export class Agents {
 	/** More time for the same access, so an agent that is at work keeps its tools. */
 	private async renew(architectureId: string, shared: Shared): Promise<boolean> {
 		if (!(await this.host.call('renewMcpGrant', { grantId: shared.grantId, ttlMinutes: SHARED_MINUTES })).ok) { return false; }
+		this.verifiedGrants.add(shared.grantId);
 		await this.replace('shared.json', { ...await this.read<Shared>('shared.json'), [architectureId]: { ...shared, at: Date.now() } });
 		return true;
 	}
@@ -523,6 +570,10 @@ export class Agents {
 	}
 
 	private async takeAway(server: AgentsServer | undefined, shared: Shared): Promise<void> {
+		this.verifiedGrants.delete(shared.grantId);
+		for (const [archId, serverId] of this.sharedThisRun) {
+			if (serverId === shared.serverId) { this.sharedThisRun.delete(archId); }
+		}
 		await this.host.call('revokeMcpGrant', { grantId: shared.grantId }).catch(() => undefined);
 		await server?.call('mcpServers.remove', { id: shared.serverId }).catch(() => undefined);
 	}
@@ -531,6 +582,8 @@ export class Agents {
 	private async takeAwayAll(server: AgentsServer | undefined): Promise<void> {
 		const all = Object.values(await this.read<Shared>('shared.json'));
 		await Promise.all(all.map(shared => this.takeAway(server, shared)));
+		this.verifiedGrants.clear();
+		this.sharedThisRun.clear();
 		await this.replace('shared.json', {});
 	}
 
@@ -545,10 +598,20 @@ export class Agents {
 		this.timer = undefined;
 		try {
 			if (on && !await this.host.confirmLive(target.name)) { return; }
-			const shared = (await this.read<Shared>('shared.json'))[target.architectureId];
-			const result = shared && await this.host.call('setMcpGrantLive', { grantId: shared.grantId, live: on });
+			let shared = (await this.read<Shared>('shared.json'))[target.architectureId];
+			let result = shared && await this.host.call('setMcpGrantLive', { grantId: shared.grantId, live: on });
+			if (on && !result?.ok && this.server) {
+				// Auto-heal a dropped MCP grant/catalog entry instead of making the user restart Agents.
+				try {
+					const repoId = await this.project(this.server, target);
+					shared = await this.shareWith(this.server, target, repoId, true);
+					result = await this.host.call('setMcpGrantLive', { grantId: shared.grantId, live: true });
+				} catch {
+					// Fall through to the user-facing message below.
+				}
+			}
 			if (on && !result?.ok) {
-				this.message = 'CloudForge could not turn on live editing. Stop CloudForge Agents, start it again and retry.';
+				this.message = 'CloudForge could not turn on live editing. Click Reconnect in the toolbar and retry.';
 				this.host.changed();
 				return;
 			}
@@ -723,6 +786,8 @@ export class Agents {
 		clearTimeout(this.timer);
 		this.timer = undefined;
 		this.server = undefined;
+		this.verifiedGrants.clear();
+		this.sharedThisRun.clear();
 		this.detected = [];
 		this.choices = [{ id: 'opencode2', label: 'CloudForge Agent' }];
 		this.shown = undefined;

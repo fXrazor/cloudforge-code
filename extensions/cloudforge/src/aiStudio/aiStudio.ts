@@ -862,8 +862,15 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		this.agentsPanel = panel;
 		panel.iconPath = new ThemeIcon('organization');
 		const messageListener = panel.webview.onDidReceiveMessage(message => { void this.onAgentsMessage(message, panel.webview); });
+		const viewStateListener = panel.onDidChangeViewState(() => {
+			const graph = this.host.getGraph();
+			if (panel.visible && graph && !this.agentStudio.isShared(graph.architectureId) && !['missing', 'failed'].includes(this.agentStudio.view.state)) {
+				void this.agentStudio.show();
+			}
+		});
 		panel.onDidDispose(() => {
 			messageListener.dispose();
+			viewStateListener.dispose();
 			if (this.agentsPanel === panel) { this.agentsPanel = undefined; }
 		});
 		panel.webview.html = buildAgentsHtml(randomBytes(16).toString('base64'), panel.webview.cspSource);
@@ -894,7 +901,11 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		const place = folder && places && placeOfFolder(folder, places);
 		this.agentsAway = folder && !place ? window.state.focused ? 'chosen' : 'moved' : undefined;
 		this.scheduleRender();
-		if (place && !(place.kind === 'architecture' && place.id === places.open)) { await this.host.openPlace?.(place, 'agents'); }
+		if (place && !(place.kind === 'architecture' && place.id === places.open)) {
+			await this.host.openPlace?.(place, 'agents');
+		} else if (place && place.kind === 'architecture' && place.id === places.open && !this.agentStudio.isShared(place.id)) {
+			void this.agentStudio.show();
+		}
 	}
 
 	private async goTo(value: unknown, from: 'agents' | 'chat', page: Webview): Promise<void> {
@@ -920,11 +931,17 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 				if (url) { void from.postMessage({ type: 'agentsFrame', url, generation }); }
 				return;
 			}
-			case 'agentsReady':
-				await this.agentStudio.focus().catch(() => undefined);
+			case 'agentsReady': {
+				const graph = this.host.getGraph();
+				if (graph && !this.agentStudio.isShared(graph.architectureId)) {
+					await this.agentStudio.show().catch(() => undefined);
+				} else {
+					await this.agentStudio.focus().catch(() => undefined);
+				}
 				await this.focusAgain();
 				this.agentsSettled = this.agentStudio.view.generation;
 				return;
+			}
 			case 'agentsPlace': return typeof m.text === 'string' ? this.followAgents(m.text) : undefined;
 			case 'agentsOpen': return typeof m.text === 'string' ? this.openLink(m.text) : undefined;
 			case 'agentsReveal': return typeof m.text === 'string' ? this.revealAgentResource(m.text) : undefined;
@@ -1151,6 +1168,16 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			case 'agentsWindow': return this.openAgents();
 			case 'agentsStart':
 			case 'agentsShow': return this.agentStudio.show();
+			case 'agentsReconnect': {
+				const res = await this.agentStudio.reconnect();
+				const archName = this.host.architectureName() ?? this.host.getGraph()?.architectureId ?? 'this architecture';
+				if (res.reconnected) {
+					void window.showInformationMessage(l10n.t('Reconnected CloudForge ({0}) for {1}. If an older Claude Code or Codex thread was open before a restart, run /mcp or start a fresh chat to reload the tools.', res.serverName ?? 'MCP', archName));
+				} else if (res.error) {
+					void window.showWarningMessage(res.error);
+				}
+				return;
+			}
 			case 'agentsChoose': return this.chooseArchitecture();
 			case 'agentsStop': return this.agentStudio.stop();
 			case 'agentsLiveOn': return this.agentStudio.setLive(true);
@@ -2399,6 +2426,10 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		if (this.chat === chat) {
 			// A save: the same conversation goes on, and its tools read the new revision.
 			if (graph && (this.live?.key === chat || this.agentStudio.running)) { await this.writeContext(graph).catch(() => undefined); }
+			// Restored Agents tab may have opened before the canvas finished loading; ensure the MCP server is registered.
+			if (graph && this.agentsPanel && !this.agentStudio.isShared(graph.architectureId) && !['missing', 'failed'].includes(this.agentStudio.view.state)) {
+				void this.agentStudio.show().then(() => this.focusAgain());
+			}
 			this.render();
 		} else {
 			this.chat = chat;
