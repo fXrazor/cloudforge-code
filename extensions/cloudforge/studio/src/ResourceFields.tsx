@@ -587,10 +587,13 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 				{hasSource && onOpenSource && <button type="button" className="quiet-button" onClick={onOpenSource}>Edit module call in Terraform</button>}
 				<ul>{moduleInspection.plan.paths.map(path => <li key={path}><code>{path}</code></li>)}</ul>
 			</details>}
-			{ready && architecture ? <ModuleFields key={'module-' + resource.id} item={ready} resource={resource} architecture={architecture} dispatch={dispatch} liveSchemas={liveSchemas}/> : resource.kind === 'module' ? <div className="form-section-body">
-				<label>Module source<input readOnly value={resource.settings.Source ?? ''}/></label>
-				{resource.settings.Version && <label>Version<input readOnly value={resource.settings.Version}/></label>}
-			</div> : (() => {
+			{ready && architecture ? <ModuleFields key={resource.id + ready.typeName} item={ready} onManageVariables={onManageVariables} resource={resource} architecture={architecture} dispatch={dispatch} liveSchemas={liveSchemas}/> : resource.kind === 'module' ? <details className="form-section">
+				<summary>Module source</summary>
+				<div className="form-section-body">
+					<label>Source<input readOnly value={resource.settings.Source ?? ''}/></label>
+					{resource.settings.Version && <label>Version<input readOnly value={resource.settings.Version}/></label>}
+				</div>
+			</details> : (() => {
 				const ordered = settings.filter(([name]) => !poolFields.includes(name)).sort(([a], [b]) => policyOrder(typeName, a) - policyOrder(typeName, b));
 				const tierOf = (name: string): FormTier => primaryParameters[typeName]?.includes(fieldTargetPath(resource, { kind: 'setting', name }).join('.')) ? 'essential' : classifyFieldTier(fieldDefinition(resource, { kind: 'setting', name }, liveSchemas));
 				const defOf = (name: string) => fieldDefinition(resource, { kind: 'setting', name }, liveSchemas);
@@ -657,7 +660,7 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 			})()}
 			{resource.kind === 'module' && !ready && moduleInspection && (
 				<details className="form-section module-inspection-section" open>
-					<summary>Child module interface<span className="schema-type">{moduleInspection.inspection ? moduleInspection.inspection.status : 'Not inspected'}</span></summary>
+					<summary>Module inspection<span className="schema-type">{moduleInspection.inspection ? moduleInspection.inspection.status : 'Not inspected'}</span></summary>
 					<div className="form-section-body">
 						<div className="module-inspect-actions">
 							<button type="button" className="quiet-button" aria-busy={moduleInspection.loading || undefined} disabled={moduleInspection.loading} onClick={moduleInspection.onInspect}>
@@ -667,25 +670,8 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 						{moduleInspection.error && <p className="field-help module-inspect-error">{moduleInspection.error}</p>}
 						{moduleInspection.inspection && (
 							<div className="module-inspect-details">
-								<p className="field-help"><code>{moduleInspection.inspection.sourceKind}</code> · <code>{moduleInspection.inspection.source}</code></p>
-								{architecture && !moduleInspection.loading && !moduleInspection.error && <LocalModuleFields
-									resource={resource} architecture={architecture} dispatch={dispatch} inspection={moduleInspection.inspection}
-									caller={moduleInspection.caller} revision={moduleInspection.revision} onManageVariables={onManageVariables} liveSchemas={liveSchemas}/>}
 								{moduleInspection.onInspectPath && moduleInspection.inspection.pendingCalls?.map(path =>
 									<button type="button" className="quiet-button" key={path.join('.')} onClick={() => moduleInspection.onInspectPath?.(path)}>Inspect {path.join(' → ')}</button>)}
-								{moduleInspection.inspection.outputs.length > 0 && (
-									<div className="module-inspect-group">
-										<strong>Outputs ({moduleInspection.inspection.outputs.length})</strong>
-										<ul>
-											{moduleInspection.inspection.outputs.map(item => (
-												<li key={item.name}>
-													<code>{item.name}</code>
-													{item.sensitive && <em>sensitive</em>}
-												</li>
-											))}
-										</ul>
-									</div>
-								)}
 								{moduleInspection.inspection.childModules.length > 0 && (
 									<div className="module-inspect-group">
 										<strong>Nested child modules ({moduleInspection.inspection.childModules.length})</strong>
@@ -701,6 +687,9 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 					</div>
 				</details>
 			)}
+			{resource.kind === 'module' && !ready && architecture && moduleInspection?.inspection && !moduleInspection.loading && !moduleInspection.error &&
+				<LocalModuleFields key={resource.id} resource={resource} architecture={architecture} dispatch={dispatch} inspection={moduleInspection.inspection}
+					caller={moduleInspection.caller} revision={moduleInspection.revision} onManageVariables={onManageVariables} liveSchemas={liveSchemas}/>}
 			{resource.kind !== 'module' && <>
 			<NestedBlocks region={currentRegion} listRegion={listRegion} existingCloud={existingCloud} onAddChildResource={onAddChildResource} onConvertInlineSubnets={onConvertInlineSubnets} onConvertInlineNsgRules={onConvertInlineNsgRules} onConvertInlineRoutes={onConvertInlineRoutes} onConvertInlineAwsSgRules={onConvertInlineAwsSgRules} azureVmImageOfferings={azureVmImageOfferings} gcpSqlOfferings={gcpSqlOfferings} blocks={resource.blocks} definitions={additionalBlocks(resource, liveSchemas)} scope="resource" resource={resource} architecture={architecture} dispatch={dispatch} onManageVariables={onManageVariables} onRevealResource={onRevealResource} liveSchemas={liveSchemas} onConfigureTerraform={onConfigureTerraform}
 				onChange={blocks => dispatch({ type: 'update', id: resource.id, patch: { blocks } })} />

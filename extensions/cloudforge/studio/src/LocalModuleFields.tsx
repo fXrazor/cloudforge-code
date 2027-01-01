@@ -4,6 +4,7 @@ import type { HostModuleInspection } from './webviewBridge.ts';
 import type { FileResourceValues } from './resourceValues.ts';
 import type { LiveSchemaMap } from './liveSchema.ts';
 import { getDef, type AttrDef } from './cloudlab-core/catalog/index.ts';
+import { ModuleInputSections } from './ModuleInputSections.tsx';
 import { SchemaField } from './SchemaField.tsx';
 import { eligibleReferenceTargets } from './fieldBindings.ts';
 import { moduleShape, memberShape } from './moduleShape.ts';
@@ -17,20 +18,19 @@ interface Props {
 export function LocalModuleFields(props: Props) {
 	const { inspection, resource, revision, caller } = props;
 	if (inspection.status !== 'local') { return <p className="field-help">External source. Input details are unavailable offline.</p>; }
-	const fields = [...inspection.variables].sort((a, b) => Number(b.required) - Number(a.required));
 	return <>
-		<p className="field-help">Changes affect the module call only. Child source is read-only. Known uses include downstream dependencies. Terraform may find others at plan time.</p>
-		{fields.map(field => {
+		<div className="form-section-body"><p className="field-help">Changes affect the module call only. Child source is read-only. Terraform may find additional dependencies.</p></div>
+		<ModuleInputSections fields={inspection.variables} render={field => {
 			const name = field.name;
 			const uses = reviewUses(inspection, name);
 			const reason = inputAccess(resource, inspection, revision, caller, field);
 			const usage = uses.length > 0 && <small className="field-help">Used by {uses.map(item => item.address + ' · ' + formatUse(item)).join(', ')}</small>;
 			if (reason) {
 				return <div key={name}><strong>{name}</strong> <small>{field.sensitive ? 'Sensitive' : moduleShape(field.typeExpr)?.kind}</small>
-					<p className="field-help">{reason}</p>{usage}</div>;
+					<p className="field-help">{reason}</p>{field.description && <details><summary>Help</summary>{field.description}</details>}{usage}</div>;
 			}
 			return <Input key={[resource.id, revision, inspection.moduleRevision, name, JSON.stringify(uses)].join(':')} {...props} field={field} uses={uses}/>;
-		})}
+		}}/>
 	</>;
 }
 
@@ -94,10 +94,10 @@ function Input({ resource, architecture, dispatch, inspection, caller, onManageV
 			onChange={text => save(structured ? { json: text } : definition.type === 'bool' ? (text === '' ? undefined : text === 'true') : text)}
 			onUnset={() => save()}
 			variables={architecture.variables} binding={variable} onManageVariables={onManageVariables}
-			onBind={(variableId, path) => save(variableId ? { variableId, path } : undefined)}
+			onBind={(variableId, path) => { if (variableId || variable) { save(variableId ? { variableId, path } : undefined); } }}
 			resourceReference={{ architecture, resource, binding: ref ? { refs: [ref] } : undefined,
 				candidates: eligibleReferenceTargets(architecture, resource, definition, liveSchemas),
-				onSelect: refs => save(refs?.[0]) }}/>
+				onSelect: refs => { if (refs?.length || ref) { save(refs?.[0]); } } }}/>
 		{targets.length > 1 ? <div className="module-inspect-group">
 			<strong>May affect {targets.length} resources</strong>
 			<ul>{targets.map(address => <li key={address}><code>{address}</code>
