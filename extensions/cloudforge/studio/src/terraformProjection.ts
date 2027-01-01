@@ -1,3 +1,4 @@
+import { validInput } from './localInputs.ts';
 import { inputKey, moduleFor, moduleInputs } from './readyModules.ts';
 import { schemaKey } from './liveSchema.ts';
 /*---------------------------------------------------------------------------------------------
@@ -160,6 +161,22 @@ export function projectTerraform(architecture: Architecture, selected?: Resource
 			node.moduleId = 'custom';
 			const version = resource.settings.Version;
 			const inputs: Record<string, Value> = moduleInputs(resource);
+			const edits = resource.localModuleEdits;
+			if (edits && edits.source === resource.settings.Source && /^\.\.?\//.test(edits.source)) {
+				for (const [name, value] of Object.entries(edits.values)) {
+					if (!validInput(name)) { continue; }
+					if (value === null) {
+						const target = { kind: 'setting' as const, name: inputKey(name) };
+						const key = bindingKey(target);
+						if (resource.resourceRefs?.[key] || resource.fieldBindings?.[key]) {
+							inputs[name] = resolve(target, { $expr: 'var.unresolved_input' });
+						}
+					} else {
+						const literal = typeof value === 'object' ? value.literal : value;
+						inputs[name] = { $expr: JSON.stringify(literal).replace(/[$%]\{/g, match => match[0] + match) };
+					}
+				}
+			}
 			for (const name of Object.keys(moduleFor(resource)?.inputs ?? {})) {
 				const key = inputKey(name);
 				const ref = resource.resourceRefs?.[bindingKey({ kind: 'setting', name: key })]?.refs[0];

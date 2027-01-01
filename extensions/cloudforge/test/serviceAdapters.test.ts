@@ -368,7 +368,7 @@ test('Stage 7 module inspection adapter and Webview requestModule validation san
 	assert.equal(parseWebviewMessage({ type: 'requestModule', modulePath: ['../outside'] }), undefined);
 	assert.equal(parseWebviewMessage({ type: 'requestModule', modulePath: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'] }), undefined);
 
-	const parsed = parseModuleInspection({
+	const evidence = {
 		workspaceId: 'ws-1',
 		architectureId: 'ws-1-arch-1',
 		sourceRevision: 'a'.repeat(64),
@@ -397,7 +397,60 @@ test('Stage 7 module inspection adapter and Webview requestModule validation san
 			edges: [{ from: 'node-2', to: 'node-1', kind: 'reference' }],
 			diagnostics: [],
 		},
-	}, 'Hub');
+	};
+	const parsed = parseModuleInspection(evidence, 'Hub');
+	assert.equal(parsed?.directBindings, undefined);
+	const binding = { input: 'resource_group_name', address: 'azurerm_virtual_network.vnet', path: 'resource_group_name' };
+	const forward = { ...binding, address: 'module.sub' };
+	const forwarded = { ...evidence, parentRevision: 'c'.repeat(64), inputUses: [forward] };
+	assert.deepEqual(parseModuleInspection(forwarded, 'Hub')?.directBindings, [forward]);
+	assert.equal(parseModuleInspection(forwarded, 'Hub')?.parentRevision, forwarded.parentRevision);
+	const dynamic = { ...forward, mode: 'eachInput', driver: binding.input };
+	for (const mode of ['eachInput', 'countInput', 'lengthInput', 'setInput', 'mapInput', 'enabledInput']) {
+		const use = { ...dynamic, mode };
+		assert.deepEqual(parseModuleInspection({ ...evidence, inputUses: [use] }, 'Hub')?.directBindings, [use]);
+	}
+	for (const patch of [{ driver: 'undeclared' }, { driver: undefined }, { mode: 'alias' }, { address: binding.address }, { count: 3 }]) {
+		assert.equal(parseModuleInspection({ ...evidence, inputUses: [{ ...dynamic, ...patch }] }, 'Hub'), undefined);
+	}
+	const projection = { key: 'field', member: 'name', suffix: 'zone', separator: '-', filter: 'enabled' };
+	const projected = { ...dynamic, mode: 'projected', projection };
+	assert.deepEqual(parseModuleInspection({ ...evidence, inputUses: [projected] }, 'Hub')?.directBindings, [projected]);
+	for (const spec of [undefined, { ...projection, key: 'value' }, { ...projection, member: 'password' },
+		{ ...projection, filter: 'a.b' }, { ...projection, separator: '/' }, { ...projection, raw: 'secret' }]) {
+		assert.equal(parseModuleInspection({ ...evidence, inputUses: [{ ...projected, projection: spec }] }, 'Hub'), undefined);
+	}
+	const rule = { key: 'field', member: 'name', transform: 'upper', conditions: ['enabled', 'hidden', '!', '&&'] };
+	const calculated = { ...projected, projection: rule };
+	assert.deepEqual(parseModuleInspection({ ...evidence, inputUses: [calculated] }, 'Hub')?.directBindings, [calculated]);
+	for (const bad of [{ transform: 'exec' }, { conditions: ['&&'] }, { conditions: ['a', 'b'] }, { conditions: ['password'] }, { conditions: ['a', ...Array(32).fill('!')] }]) {
+		assert.equal(parseModuleInspection({ ...evidence, inputUses: [{ ...calculated, projection: { ...rule, ...bad } }] }, 'Hub'), undefined);
+	}
+	const counted = { ...forward, mode: 'counted', count: 2 };
+	assert.deepEqual(parseModuleInspection({ ...evidence, inputUses: [counted] }, 'Hub')?.directBindings, [counted]);
+	for (const patch of [{ count: 0 }, { count: undefined }, { count: 33 }, { count: 2.5 }, { address: binding.address }, { mode: 'alias' }]) {
+		assert.equal(parseModuleInspection({ ...evidence, inputUses: [{ ...counted, ...patch }] }, 'Hub'), undefined);
+	}
+	assert.equal(parseModuleInspection({ ...forwarded, childModules: [] }, 'Hub'), undefined);
+	const updated = { ...evidence, directBindings: [binding] };
+	assert.deepEqual(parseModuleInspection(updated, 'Hub')?.directBindings, [binding]);
+	const indexed = { ...binding, mode: 'alias', inputPath: ['nics', 0, 'subnet'] };
+	const extended = { ...evidence, inputUses: [indexed, { ...binding, mode: 'lookup' }] };
+	assert.deepEqual(parseModuleInspection(extended, 'Hub')?.directBindings, extended.inputUses);
+	assert.equal(parseModuleInspection({ ...extended, directBindings: [binding] }, 'Hub'), undefined);
+	for (const bad of [{ mode: 'write' }, { mode: 'expression' }, { inputPath: [-1] }, { inputPath: [65536] }, { inputPath: [0.5] }]) {
+		assert.equal(parseModuleInspection({ ...evidence, inputUses: [{ ...indexed, ...bad }] }, 'Hub'), undefined);
+	}
+	const member = { ...binding, inputPath: ['network', 'subnet'] };
+	assert.deepEqual(parseModuleInspection({ ...updated, directBindings: [member] }, 'Hub')?.directBindings, [member]);
+	for (const inputPath of [[], ['..'], ['x.y'], 'x', Array(9).fill('x')]) {
+		assert.equal(parseModuleInspection({ ...updated, directBindings: [{ ...binding, inputPath }] }, 'Hub'), undefined);
+	}
+	for (const bad of [{ input: 'undeclared' }, { address: 'module.sub' }, { path: '../other' }]) {
+		assert.equal(parseModuleInspection({ ...updated, directBindings: [{ ...binding, ...bad }] }, 'Hub'), undefined);
+	}
+	assert.equal(parseModuleInspection({ ...updated, moduleRevision: 'f'.repeat(64) }, 'Hub'), undefined);
+	assert.equal(parseModuleInspection({ ...updated, variables: [{ ...evidence.variables[0], sensitive: true }] }, 'Hub'), undefined);
 	assert.ok(parsed);
 	assert.equal(parsed.status, 'local');
 	assert.equal(parsed.variables.length, 1);

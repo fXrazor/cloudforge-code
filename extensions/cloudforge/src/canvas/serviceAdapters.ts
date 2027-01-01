@@ -7,6 +7,8 @@
 // Stage 4 (offline validation runner), and Stage 5 (guarded Terraform draft save) JSON-RPC
 // responses into sanitized Architecture Canvas view models. Zero runtime `vscode` or DOM imports.
 
+import { isSensitiveProperty } from './sensitiveNames.ts';
+import type { InstanceProjection } from './protocol.ts';
 import { parsePlanned } from '../deploy/cloudDrift.ts';
 import type { LiteralMember, LiteralShape } from './literalSchema.ts';
 import { staleUserMessage } from './staleRefresh.ts';
@@ -1934,6 +1936,78 @@ export function parseModuleInspection(value: unknown, architectureName: string):
 	const moduleLabel = `${architectureName} / module.${modulePath.join('.')}`;
 	const graph = value.status === 'local' ? parseChildModuleGraph(value.graph, moduleLabel) : null;
 	const moduleRevision = isSha256(value.moduleRevision) ? value.moduleRevision : undefined;
+	const directBindings: Array<NonNullable<CanvasModuleInspection['directBindings']>[number]> = [];
+	const extended = value.inputUses !== undefined;
+	if (extended && value.directBindings !== undefined) { return undefined; }
+	const uses = extended ? value.inputUses : value.directBindings;
+	if (uses !== undefined) {
+		if (!graph || graph.sourceRevision !== moduleRevision || value.sourceKind !== 'local' ||
+			graph.workspaceId !== value.workspaceId || graph.architectureId !== value.architectureId ||
+			!isSha256(value.sourceRevision) || !Array.isArray(uses) || uses.length > 512 ||
+			!Array.isArray(value.variables) || variables.length !== value.variables.length ||
+			new Set(variables.map(item => item.name)).size !== variables.length) { return undefined; }
+		const addresses = new Set(graph.nodes.filter(node => node.kind === 'resource').map(node => node.resourceType + '.' + node.name));
+		if (extended) {
+			for (const child of childModules) {
+				if (graph.nodes.some(node => node.kind === 'module' && node.name === child.name)) {
+					addresses.add('module.' + child.name);
+				}
+			}
+		}
+		for (const binding of uses) {
+			if (!isRecord(binding) || !isNonEmptyString(binding.input, 128) || !isNonEmptyString(binding.address, 257) ||
+				!isNonEmptyString(binding.path, 1031) || !/^[\w-]{1,128}(?:\.[\w-]{1,128}){0,7}$/.test(binding.path) ||
+				!addresses.has(binding.address) || !variables.some(v => v.name === binding.input && !v.sensitive)) { return undefined; }
+			const parts = binding.inputPath;
+			const mode = binding.mode;
+			const driver = binding.driver;
+			const dynamic = mode === 'countInput' || mode === 'eachInput' || mode === 'lengthInput' || mode === 'setInput' || mode === 'mapInput' ||
+				mode === 'enabledInput' || mode === 'projected' || mode === 'mapLength' || mode === 'uniqueLength';
+			let projection: InstanceProjection | undefined;
+			if (mode === 'projected') {
+				const spec = binding.projection;
+				if (!isRecord(spec) || Object.keys(spec).some(k => !['key', 'member', 'filter', 'suffix', 'separator', 'transform', 'conditions'].includes(k))) { return undefined; }
+				const { key, member, filter, suffix, separator } = spec;
+				const field = (v: unknown): v is string => typeof v === 'string' && /^[a-zA-Z_][\w-]{0,127}$/.test(v) &&
+					!['__proto__', 'constructor', 'prototype'].includes(v) && !isSensitiveProperty(v);
+				if ((key !== 'index' && key !== 'value' && key !== 'field' && key !== 'count') ||
+					(key === 'field' ? !field(member) : member !== undefined) || (filter !== undefined && !field(filter))) { return undefined; }
+				projection = { key, ...(field(member) ? { member } : {}), ...(field(filter) ? { filter } : {}) };
+				const { transform, conditions } = spec;
+				if (transform !== undefined) {
+					if (key !== 'field' || suffix !== undefined ||
+						(transform !== 'lower' && transform !== 'upper' && transform !== 'trimspace')) { return undefined; }
+					projection = { ...projection, transform };
+				}
+				if (conditions !== undefined) {
+					if (filter !== undefined || !Array.isArray(conditions) || conditions.length > 31) { return undefined; }
+					let depth = 0;
+					for (const token of conditions) {
+						if (token === '!' && depth >= 1) { continue; }
+						if ((token === '&&' || token === '||') && depth >= 2) { depth--; continue; }
+						if (!field(token)) { return undefined; }
+						depth++;
+					}
+					if (depth !== 1) { return undefined; }
+					projection = { ...projection, conditions: [...conditions] };
+				}
+				if (suffix !== undefined || separator !== undefined) {
+					if (key !== 'field' || !field(suffix) || (separator !== '-' && separator !== '_')) { return undefined; }
+					projection = { ...projection, suffix, separator };
+				}
+			} else if (binding.projection !== undefined) { return undefined; }
+			if (dynamic ? !binding.address.startsWith('module.') || typeof driver !== 'string' ||
+				!variables.some(v => v.name === driver && !v.sensitive) : driver !== undefined) { return undefined; }
+			if (mode !== undefined && (!extended || (!dynamic && mode !== 'alias' && mode !== 'lookup' && mode !== 'expression' && mode !== 'counted'))) { return undefined; }
+			const count = binding.count;
+			if (mode === 'counted' ? !binding.address.startsWith('module.') || typeof count !== 'number' ||
+				!Number.isInteger(count) || count < 1 || count > 32 : count !== undefined) { return undefined; }
+			if ((mode === 'lookup' || mode === 'expression') && parts !== undefined) { return undefined; }
+			if (parts !== undefined && (!Array.isArray(parts) || !parts.length || parts.length > 8 ||
+				!parts.every(part => typeof part === 'number' ? extended && Number.isInteger(part) && part >= 0 && part <= 65535 : isNonEmptyString(part, 128) && /^[\w-]+$/.test(part)))) { return undefined; }
+			directBindings.push({ input: binding.input, ...(projection ? { projection } : {}), ...(typeof driver === 'string' ? { driver } : {}), ...(typeof count === 'number' ? { count } : {}), ...(mode ? { mode } : {}), ...(parts ? { inputPath: [...parts] } : {}), address: binding.address, path: binding.path });
+		}
+	}
 
 	return {
 		modulePath,
@@ -1941,6 +2015,8 @@ export function parseModuleInspection(value: unknown, architectureName: string):
 		sourceKind: value.sourceKind,
 		source: value.source,
 		...(moduleRevision ? { moduleRevision } : {}),
+		...(isSha256(value.parentRevision) ? { parentRevision: value.parentRevision } : {}),
+		...(uses !== undefined && isSha256(value.sourceRevision) ? { directBindings, callerRevision: value.sourceRevision } : {}),
 		passedInputs,
 		variables,
 		outputs,

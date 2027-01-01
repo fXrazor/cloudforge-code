@@ -2151,7 +2151,9 @@ export function activate(context: ExtensionContext): void {
 			return { ok: false as const, message: msg, code: result.error.code };
 		}
 		const inspection = parseModuleInspection(result.value, currentArchitectureName);
-		if (!inspection) {
+		if (!inspection || inspection.modulePath.join('.') !== modulePath.join('.') ||
+			(inspection.callerRevision && (inspection.callerRevision !== sourceRevision ||
+				inspection.graph?.workspaceId !== workspaceId || inspection.graph.architectureId !== architectureId))) {
 			return { ok: false as const, message: l10n.t('The CloudForge service returned an invalid module summary.') };
 		}
 		return { ok: true as const, inspection };

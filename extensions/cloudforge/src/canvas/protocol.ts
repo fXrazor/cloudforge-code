@@ -641,12 +641,37 @@ export interface CanvasChildModuleRef {
 	readonly isLocal: boolean;
 }
 
+export interface InstanceProjection {
+	readonly key: 'index' | 'value' | 'field' | 'count';
+	readonly member?: string;
+	readonly suffix?: string;
+	readonly separator?: '-' | '_';
+	readonly transform?: 'lower' | 'upper' | 'trimspace';
+	readonly conditions?: readonly string[];
+	readonly filter?: string;
+}
+
+export interface ModuleInputUse {
+	readonly input: string;
+	readonly inputPath?: readonly (string | number)[];
+	readonly mode?: 'alias' | 'lookup' | 'expression' | 'counted' | 'countInput' | 'eachInput' | 'lengthInput' |
+		'setInput' | 'mapInput' | 'enabledInput' | 'projected' | 'mapLength' | 'uniqueLength';
+	readonly driver?: string;
+	readonly projection?: InstanceProjection;
+	readonly count?: number;
+	readonly address: string;
+	readonly path: string;
+}
+
 export interface CanvasModuleInspection {
 	readonly modulePath: readonly string[];
 	readonly status: 'local' | 'external';
 	readonly sourceKind: 'local' | 'registry' | 'git' | 'remote';
 	readonly source: string;
 	readonly moduleRevision?: string;
+	readonly callerRevision?: string;
+	readonly parentRevision?: string;
+	readonly directBindings?: readonly ModuleInputUse[];
 	readonly passedInputs: readonly string[];
 	readonly variables: readonly CanvasModuleVariable[];
 	readonly outputs: readonly CanvasModuleOutput[];

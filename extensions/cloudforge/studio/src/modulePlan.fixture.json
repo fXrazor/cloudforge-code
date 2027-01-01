@@ -1,0 +1,88 @@
+{
+	"errored": false,
+	"formatVersion": "1.2",
+	"outputChanges": [],
+	"resourceChanges": [
+		{
+			"actionKind": "create",
+			"actions": [
+				"create"
+			],
+			"address": "terraform_data.root[0]",
+			"changedAttributePaths": [
+				"id",
+				"input",
+				"output",
+				"triggers_replace"
+			],
+			"hasSensitiveAttributes": false,
+			"mode": "managed",
+			"name": "root",
+			"typeName": "terraform_data"
+		},
+		{
+			"actionKind": "create",
+			"actions": [
+				"create"
+			],
+			"address": "terraform_data.root[1]",
+			"changedAttributePaths": [
+				"id",
+				"input",
+				"output",
+				"triggers_replace"
+			],
+			"hasSensitiveAttributes": false,
+			"mode": "managed",
+			"name": "root",
+			"typeName": "terraform_data"
+		},
+		{
+			"actionKind": "create",
+			"actions": [
+				"create"
+			],
+			"address": "module.fleet[\"east.1\"].terraform_data.node",
+			"changedAttributePaths": [
+				"id",
+				"input",
+				"output",
+				"triggers_replace"
+			],
+			"hasSensitiveAttributes": false,
+			"mode": "managed",
+			"moduleAddress": "module.fleet[\"east.1\"]",
+			"name": "node",
+			"typeName": "terraform_data"
+		},
+		{
+			"actionKind": "create",
+			"actions": [
+				"create"
+			],
+			"address": "module.fleet[\"west.2\"].terraform_data.node",
+			"changedAttributePaths": [
+				"id",
+				"input",
+				"output",
+				"triggers_replace"
+			],
+			"hasSensitiveAttributes": false,
+			"mode": "managed",
+			"moduleAddress": "module.fleet[\"west.2\"]",
+			"name": "node",
+			"typeName": "terraform_data"
+		}
+	],
+	"summary": {
+		"create": 4,
+		"delete": 0,
+		"import": 0,
+		"noOp": 0,
+		"read": 0,
+		"replace": 0,
+		"total": 4,
+		"update": 0
+	},
+	"truncated": false
+}

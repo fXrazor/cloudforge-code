@@ -2,6 +2,8 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
+import { planEditTargets } from './modulePlan.ts';
+import type { Resource as PlanResource } from './model.ts';
 import { Activity, AlertTriangle, CheckCircle2, ChevronRight, CloudDownload, FileDiff, GitCompareArrows, HardDriveDownload, ArrowUpCircle, Package, Rocket, Trash2, XCircle } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Breakable } from './Breakable.tsx';
@@ -85,7 +87,9 @@ function cloudProviderOf(provider?: string): 'azure' | 'aws' | 'google' | undefi
  * with the account named), provider readiness, offline init, provider upgrade and bundle export.
  * Issues stay in the Issues tab.
  */
-export function DeployPanel({ host, deployment, onOpenDeploymentCentre, onShowIssues, cloudChanges, onShowChanges }: { /** Opens the Issues tab, where the findings behind the Validation row are listed. */ onShowIssues?: () => void; host?: IssuesHostContext; cloudChanges?: ReactNode; /** Every change with its old and new value, in the Technical view. */ onShowChanges?: () => void; deployment?: { stage: HostDeploymentStage; destroy: boolean }; onOpenDeploymentCentre?: () => void }) {
+export function DeployPanel({ host, planEditor, deployment, onOpenDeploymentCentre, onShowIssues, cloudChanges, onShowChanges }: {
+	planEditor?: { resources: readonly PlanResource[]; open: (id: string) => void; source: (id: string) => (() => void) | undefined; history?: () => void; changed: boolean };
+	/** Opens the Issues tab, where the findings behind the Validation row are listed. */ onShowIssues?: () => void; host?: IssuesHostContext; cloudChanges?: ReactNode; /** Every change with its old and new value, in the Technical view. */ onShowChanges?: () => void; deployment?: { stage: HostDeploymentStage; destroy: boolean }; onOpenDeploymentCentre?: () => void }) {
 	if (!host?.isHosted) {
 		return <section className="issues-panel deploy-panel"><h2>Deploy</h2><p className="field-help">Open this architecture in a CloudForge project to deploy it.</p></section>;
 	}
@@ -121,13 +125,16 @@ export function DeployPanel({ host, deployment, onOpenDeploymentCentre, onShowIs
 	const stateTone: DeployTone = stateBlocked ? 'err' : isEnvironmentUndecided(stateSummary) || stateSummary?.ownershipStatus === 'owned' ? 'warn' : 'ok';
 	const targetsTone: DeployTone = targetUnresolved ? 'err' : 'ok';
 	const checksTone: DeployTone = cliValidateFailed ? 'err' : localErrors > 0 || localWarnings > 0 ? 'warn' : 'ok';
-	const planStale = isPlanStale(host.enginePlanReport?.sourceRevision, host.sourceRevision);
+	const planStale = planEditor?.changed || isPlanStale(host.enginePlanReport?.sourceRevision, host.sourceRevision);
 
 	const checkTones = [workspaceTone, engineTone, stateTone, targetsTone, checksTone];
 	const blocked = checkTones.filter(tone => tone === 'err').length;
 	const targetNames = [...new Set((targetSummary?.destinations ?? []).map(dest => dest.targetName).filter(Boolean))].join(', ');
 	const problemCount = localErrors || localWarnings;
 	const planReport = host.enginePlanReport;
+	const editTarget = planEditor && planReport?.status === 'planned' && !planReport.errored &&
+		planReport.sourceRevision === host.sourceRevision && !host.planning
+		? planEditTargets(planEditor.resources) : undefined;
 
 	return <section className="issues-panel deploy-panel" aria-busy={hostBusy}>
 		<div className="deploy-header">
@@ -274,7 +281,7 @@ export function DeployPanel({ host, deployment, onOpenDeploymentCentre, onShowIs
 					{planStale && (
 						<div className="deploy-callout is-warn" role="status">
 							<AlertTriangle size={14} aria-hidden="true" />
-							<span>The saved files changed after this preview. Press Preview changes to run it again.</span>
+							<span>This preview is out of date. You can keep editing. Save your changes and run Preview changes again.</span>
 						</div>
 					)}
 					{planReport.status === 'planned' && planReport.summary.total > 0 && (
@@ -290,6 +297,10 @@ export function DeployPanel({ host, deployment, onOpenDeploymentCentre, onShowIs
 								: 'Compares your saved files with the state, without signing in to the cloud. Nothing is deployed.'
 							: 'The plan stopped with these errors:'}
 					</p>
+					{planEditor && <div className="issues-host-actions">
+						<p className="field-help">Edit the original settings, then preview again. Undo restores design edits. It cannot reverse a deployment.</p>
+						{planEditor.history && <button type="button" className="quiet-button" onClick={planEditor.history}>Review edit history</button>}
+					</div>}
 					{planReport.diagnostics.length > 0 && (
 						<ul className="deploy-problem-list">
 							{planReport.diagnostics.map((diag, idx) => <Problem key={idx} message={diag.summary} where={diag.filename ? diag.filename + (diag.line ? ':' + diag.line : '') : undefined} />)}
@@ -298,16 +309,26 @@ export function DeployPanel({ host, deployment, onOpenDeploymentCentre, onShowIs
 					{onShowChanges && !!planReport.planned?.length && <div className="issues-host-actions"><button type="button" className="quiet-button" title="Shows the old and new value of every setting, resource by resource, in the Technical view" onClick={onShowChanges}><GitCompareArrows size={14}/><span>See old and new values</span></button></div>}
 					{(planReport.resourceChanges.length > 0 || planReport.outputChanges.length > 0) && (
 						<ul className="deploy-change-list">
-							{sortPlanChanges(planReport.resourceChanges).map(rc => (
-								<li key={rc.address} className={`is-${rc.actionKind}`}>
-									<span className="deploy-change-action">{planActionLabel(rc.actionKind)}</span>
-									<span className="deploy-change-text">
-										<code><Breakable text={rc.address} /></code>
-										{rc.actionKind !== 'create' && rc.changedAttributePaths.length > 0 && <small>Changes {rc.changedAttributePaths.slice(0, 4).join(', ')}{rc.changedAttributePaths.length > 4 ? ` and ${rc.changedAttributePaths.length - 4} more` : ''}</small>}
-										{rc.hasSensitiveAttributes && <small>Has secret values, which are not shown</small>}
-									</span>
-								</li>
-							))}
+							{sortPlanChanges(planReport.resourceChanges).map(rc => {
+								const target = editTarget?.(rc);
+								const source = target && planEditor?.source(target.id);
+								return (
+									<li key={rc.address} className={`is-${rc.actionKind}`}>
+										<span className="deploy-change-action">{planActionLabel(rc.actionKind)}</span>
+										<span className="deploy-change-text">
+											<code><Breakable text={rc.address} /></code>
+											{rc.actionKind !== 'create' && rc.changedAttributePaths.length > 0 && <small>Changes {rc.changedAttributePaths.slice(0, 4).join(', ')}{rc.changedAttributePaths.length > 4 ? ` and ${rc.changedAttributePaths.length - 4} more` : ''}</small>}
+											{target && <span className="deploy-target-actions">
+												<button type="button" className="quiet-button" aria-label={target.label + ' for ' + rc.address}
+													onClick={() => planEditor?.open(target.id)}>{target.label}</button>
+												{source && <button type="button" className="quiet-button" aria-label={'Edit Terraform for ' + rc.address}
+													onClick={source}>Edit Terraform</button>}
+											</span>}
+											{rc.hasSensitiveAttributes && <small>Has secret values, which are not shown</small>}
+										</span>
+									</li>
+								);
+							})}
 							{planReport.outputChanges.map(oc => (
 								<li key={'output.' + oc.name}>
 									<span className="deploy-change-action">Output</span>

@@ -543,6 +543,11 @@ export interface HostModuleInspection {
 	readonly sourceKind: 'local' | 'registry' | 'git' | 'remote';
 	readonly source: string;
 	readonly moduleRevision?: string;
+	readonly callerRevision?: string;
+	readonly unresolvedInstances?: readonly string[];
+	readonly pendingCalls?: readonly (readonly string[])[];
+	readonly parentRevision?: string;
+	readonly directBindings?: readonly import('../../src/canvas/protocol.ts').ModuleInputUse[];
 	readonly passedInputs: readonly string[];
 	readonly variables: readonly HostModuleVariable[];
 	readonly outputs: readonly HostModuleOutput[];

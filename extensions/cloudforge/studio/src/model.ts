@@ -4,6 +4,8 @@
  *--------------------------------------------------------------------------------------------*/
 import { isArrowHead, isLinePattern, type ArrowHeadId, type LinePattern } from './arrowHeads.ts';
 import { followContainerField } from './containerFollow.ts';
+import { azureVmPilot, inputKey, moduleFor } from './readyModules.ts';
+import { renameNetworkReference } from './networkExpression.ts';
 import { variableError, variableUses, type VariableDefinition } from './variables.ts';
 import { canConnect, canConnectEndpoints } from './designConnections.ts';
 import { elementEndpoint, endpointKey, normaliseArchitectureConnections, type ArchitectureInput, type DesignEndpoint, type EndpointPort } from './connectionEndpoints.ts';
@@ -45,6 +47,11 @@ export interface CatalogueEntry {
 }
 
 export interface Resource {
+	/** Only explicit overrides on the parent call. Child resources stay read-only. */
+	localModuleEdits?: {
+		source: string;
+		values: Record<string, string | boolean | { literal: unknown } | null>;
+	};
 	parentId?: string;
 	/** Visual containment override. Undefined follows inheritance; null explicitly means canvas. */
 	visualParentId?: string | null;
@@ -308,7 +315,7 @@ export type Edit =
 	| { type: 'deleteConnection'; id: string }
 	| { type: 'connectEndpoints'; id: string; source: DesignEndpoint; target: DesignEndpoint; style?: Pick<DesignConnection, 'routing' | 'endArrow' | 'stroke' | 'width' | 'points' | 'waypoint'> }
 	| { type: 'reconnectConnection'; id: string; side: 'source' | 'target'; endpoint: DesignEndpoint }
-	| { type: 'update'; id: string; typingGroup?: number; patch: Partial<Pick<Resource, 'name' | 'terraformName' | 'label' | 'iconKind' | 'iconOverride' | 'region' | 'settings' | 'blocks' | 'meta' | 'terraformExtras' | 'fieldBindings' | 'resourceRefs'>> }
+	| { type: 'update'; id: string; typingGroup?: number; patch: Partial<Pick<Resource, 'name' | 'terraformName' | 'label' | 'iconKind' | 'iconOverride' | 'region' | 'settings' | 'blocks' | 'meta' | 'terraformExtras' | 'fieldBindings' | 'resourceRefs' | 'localModuleEdits'>> }
 	| { type: 'move'; id: string; mode: DesignMode; position: Position }
 	| { type: 'applyResourceCode'; resources: Resource[] }
 	| { type: 'add'; resource: Resource }
@@ -352,9 +359,37 @@ export function createHistory(architecture: ArchitectureInput): History {
 	return { past: [], present: normaliseArchitectureConnections(architecture), future: [] };
 }
 
+function renameSubnetUses(architecture: Architecture, from: string, to: string): Architecture {
+	const key = inputKey('network_interfaces');
+	let changed = false;
+	const resources = architecture.resources.map(resource => {
+		const raw = resource.settings[key];
+		if (!raw || !azureVmPilot(moduleFor(resource))) { return resource; }
+		const next = renameNetworkReference(raw, from, to);
+		if (next === raw) { return resource; }
+		changed = true;
+		return { ...resource, settings: { ...resource.settings, [key]: next } };
+	});
+	return changed ? { ...architecture, resources } : architecture;
+}
+
+export function renameNetworkVariable(architecture: Architecture, from: string, to: string) {
+	const next = renameSubnetUses(architecture, 'var.' + from, 'var.' + to);
+	return variableUses(next).has(from) ? undefined : next;
+}
+
 /** One edit, without history. */
 export function editArchitecture(architecture: Architecture, action: Edit): Architecture {
-	const next = editArchitectureOnce(architecture, action);
+	let next = editArchitectureOnce(architecture, action);
+	if (next !== architecture && action.type === 'update' && action.patch.terraformName !== undefined) {
+		const before = architecture.resources.find(r => r.id === action.id);
+		const after = next.resources.find(r => r.id === action.id);
+		if (before && after && resourceAddress(before) !== resourceAddress(after) &&
+			/^(?:data\.)?azurerm_subnet\./.test(resourceAddress(before)) &&
+			!next.resources.some(r => r !== after && resourceAddress(r) === resourceAddress(after))) {
+			next = renameSubnetUses(next, resourceAddress(before) + '.id', resourceAddress(after) + '.id');
+		}
+	}
 	// Switching a resource's resource group / network / VPC to another container on the canvas moves it there.
 	return next !== architecture && (action.type === 'bindResourceRef' || action.type === 'update') ? followContainerField(next, action.id) : next;
 }
@@ -582,8 +617,10 @@ function editArchitectureOnce(architecture: Architecture, action: Edit): Archite
 			const variables = architecture.variables ?? [];
 			if (variableError(action.variable, variables)) { return architecture; }
 			const previous = variables.find(variable => variable.id === action.variable.id);
-			if (previous && previous.name !== action.variable.name && variableUses(architecture).has(previous.name)) { return architecture; }
-			const next = { ...architecture, variables: previous ? variables.map(variable => variable.id === previous.id ? action.variable : variable) : [...variables, action.variable] };
+			const renamed = previous && previous.name !== action.variable.name
+				? renameNetworkVariable(architecture, previous.name, action.variable.name) : architecture;
+			if (!renamed) { return architecture; }
+			const next = { ...renamed, variables: previous ? variables.map(variable => variable.id === previous.id ? action.variable : variable) : [...variables, action.variable] };
 			if (!action.azureRegionTargets?.length) { return next; }
 			if (action.variable.type !== 'string' || action.variable.sensitive) { return architecture; }
 			const targets = new Set(action.azureRegionTargets);

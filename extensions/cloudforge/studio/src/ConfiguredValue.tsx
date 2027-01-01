@@ -5,6 +5,7 @@
 import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import { ArrowUpRight, Braces, Plus, SlidersHorizontal, Trash2, Variable } from 'lucide-react';
 import type { Architecture, Resource } from './model.ts';
+import { buildBlock, eligible, readBlock, recipes, type Block } from './expressionBlocks.ts';
 import { terraformIdentifier } from './resourceHierarchy.ts';
 import { variableUses, type VariableDefinition, type VariableValue } from './variables.ts';
 import { evaluateCidrExpression } from './networkAddressing.ts';
@@ -67,8 +68,9 @@ export function NameSuffix({ suffix, onChange }: { suffix: NonNullable<ReturnTyp
  * for supported references and text templates. It needs room, so it lives in FieldEditorDialog; the
  * form itself shows one line.
  */
-export function ConfiguredValue({ expression, onClose, alternatives, inline = false, architecture, onRevealResource, onChange, onSaveVariable, onManageVariables }: ConfiguredValueProps & { onClose: () => void; alternatives?: ReactNode; /** In the large form, under the field's own row: no repeated summary, and buttons only once something changed. */ inline?: boolean }) {
+export function ConfiguredValue({ expression, onClose, alternatives, textField = false, inline = false, architecture, onRevealResource, onChange, onSaveVariable, onManageVariables }: ConfiguredValueProps & { onClose: () => void; alternatives?: ReactNode; textField?: boolean; /** In the large form, under the field's own row: no repeated summary, and buttons only once something changed. */ inline?: boolean }) {
 	const parsed = useMemo(() => parseStructuredExpression(expression), [expression]);
+	const [guided, setGuided] = useState(false);
 	const [draft, setDraft] = useState<StructuredExpression>(parsed);
 	const architectureResources = architecture?.resources;
 	const architectureVariables = architecture?.variables;
@@ -76,6 +78,7 @@ export function ConfiguredValue({ expression, onClose, alternatives, inline = fa
 	const resources = useMemo(() => (architectureResources ?? []).filter(item => item.kind !== 'module').sort((a, b) => choiceLabel(a, architecture).localeCompare(choiceLabel(b, architecture)) || resourceOptionKey(a).localeCompare(resourceOptionKey(b))), [architectureResources]);
 
 	useEffect(() => {
+		setGuided(false);
 		setDraft(parseStructuredExpression(expression));
 	}, [expression]);
 
@@ -201,7 +204,12 @@ export function ConfiguredValue({ expression, onClose, alternatives, inline = fa
 		{!inline && <code className="configured-expression">{expression}</code>}
 		{showParts && dependencies}
 		{alternatives}
-		{onChange && parsed.kind !== 'unsupported' && (
+		{onChange && textField && (parsed.kind !== 'unsupported' || readBlock(expression)) && <>
+			{!guided && <button type="button" className="quiet-button" onClick={() => setGuided(true)}>Start with a block</button>}
+			{guided && <ExpressionBlocks key={expression} expression={expression} variables={variables} manage={onManageVariables}
+				cancel={() => setGuided(false)} apply={next => { onChange(next); setGuided(false); onClose(); }}/>}
+		</>}
+		{!guided && onChange && parsed.kind !== 'unsupported' && (
 					<div className="expression-builder" role="region" aria-label="Change this value">
 						{!inline && <h3>Change this value</h3>}
 						<div className="expression-builder-modes" role="group" aria-label="Expression form">
@@ -330,8 +338,53 @@ export function ConfiguredValue({ expression, onClose, alternatives, inline = fa
 						</div>}
 					</div>
 		)}
-		{!inline && parsed.kind === 'unsupported' && (
+		{(!inline || textField) && <details className="field-editor-about">
+			<summary>How expressions work</summary>
+			<p className="field-help">An expression builds a value from other settings. For example, a prefix of north and an ending of -web give north-web. Change the prefix once and all names using it follow.</p>
+			<p className="field-help">Preview the result before choosing Update value. This changes the field. Editing a shared variable can change several resources.</p>
+		</details>}
+		{!inline && parsed.kind === 'unsupported' && !(onChange && textField && readBlock(expression)) && (
 			<p className="field-help expression-raw-note">This one is too complex for the form. Use Edit in Terraform to change it.</p>
 		)}
+	</div>;
+}
+
+function ExpressionBlocks({ expression, variables, cancel, apply, manage }: {
+	expression: string; variables: VariableDefinition[]; cancel: () => void; apply: (expression: string) => void; manage?: () => void;
+}) {
+	function start(kind: Block['kind']): Block {
+		const options = variables.filter(v => eligible(v, kind));
+		const variable = options.find(v => expression === 'var.' + v.name) ?? options.find(v => v.name === kind) ?? options[0];
+		return { kind, variable: variable?.name ?? '', text: kind === 'prefix' ? '-web' : kind === 'suffix' ? 'web-' : 'production', otherwise: 'test' };
+	}
+	const [block, change] = useState(() => readBlock(expression) ?? start('prefix'));
+	const options = variables.filter(v => eligible(v, block.kind));
+	const result = buildBlock(block, options);
+	return <div className="expression-builder" role="region" aria-label="Expression starter blocks">
+		<div className="expression-builder-modes">
+			{(Object.keys(recipes) as Block['kind'][]).map(kind => <button type="button" key={kind} className="quiet-button"
+				aria-pressed={kind === block.kind} onClick={() => { if (block.kind !== kind) { change(start(kind)); } }}>{recipes[kind][0]}</button>)}
+		</div>
+		<p className="expression-builder-help">{recipes[block.kind][1]}</p>
+		{options.length ? <div className="expression-builder-row">
+			<label>{block.kind === 'choice' ? 'Yes/no variable' : 'Text variable'}
+				<select value={block.variable} onChange={e => change({ ...block, variable: e.target.value })}>
+					{!options.some(v => v.name === block.variable) && <option value={block.variable}>Choose a variable</option>}
+					{options.map(v => <option key={v.id} value={v.name}>{v.name}</option>)}
+				</select>
+			</label>
+			{['prefix', 'suffix', 'choice'].includes(block.kind) && <label>{block.kind === 'choice' ? 'If yes' : block.kind === 'prefix' ? 'Ending' : 'Beginning'}
+				<input value={block.text} onChange={e => change({ ...block, text: e.target.value })}/></label>}
+			{block.kind === 'choice' && <label>If no<input value={block.otherwise} onChange={e => change({ ...block, otherwise: e.target.value })}/></label>}
+		</div> : <p className="field-help">Add a {block.kind === 'choice' ? 'yes/no' : 'text'} variable first.
+			{manage && <button type="button" className="quiet-button" onClick={manage}>Manage variables</button>}</p>}
+		{options.length > 0 && <div className="expression-builder-preview" role="status">
+			{result.error ?? <><strong>{result.preview ?? 'Value known when Terraform runs'}</strong><code>{result.expression}</code></>}
+		</div>}
+		<div className="expression-builder-actions">
+			<button type="button" className="quiet-button" onClick={cancel}>Cancel</button>
+			<button type="button" className="primary-button" disabled={!result.expression || result.expression === expression}
+				onClick={() => { if (result.expression) { apply(result.expression); } }}>Update value</button>
+		</div>
 	</div>;
 }

@@ -14,7 +14,7 @@ import { withInferredReferenceTypes } from './referenceInference.ts';
 import type { Architecture, Resource, ResourceBlock } from './model.ts';
 import { projectTerraform } from './terraformProjection.ts';
 import type { HostGraphSnapshot } from './webviewBridge.ts';
-import { bindingKey, fieldPath, parseMixedListHclValue, type FieldTarget } from './fieldBindings.ts';
+import { bindingKey, fieldExpression, fieldPath, parseMixedListHclValue, type FieldTarget } from './fieldBindings.ts';
 import { getDataDef, getDef, type AttrDef } from './cloudlab-core/catalog/index.ts';
 import { hasNameArgument } from './resourceNaming.ts';
 import { attributeValueAsBlocks } from './cloudlab-core/catalog/attributeBlocks.ts';
@@ -27,6 +27,7 @@ import { fitResourceContainers, inheritedReferences, resourceById } from './reso
 import { containerRules } from './containerRules.ts';
 import { liveSchemaDefinitionTree, type LiveSchemaMap } from './liveSchema.ts';
 
+import { literalInput, matchesLiteral } from './localInputs.ts';
 import { inputKey, moduleFor } from './readyModules.ts';
 
 export type FileValue =
@@ -478,6 +479,35 @@ export function hydrateResourceValues(architecture: Architecture, snapshot: Host
 					next.settings[setting] = value;
 					touched = true;
 				}
+			}
+			// A graph refresh carries forward only inspected caller fields. Reconcile them
+			// against the actual file before treating the refresh as a save acknowledgement.
+			const tracked = next.localModuleEdits;
+			if (tracked) {
+				const values = { ...tracked.values };
+				for (const [name, prior] of Object.entries(tracked.values)) {
+					const attr = file.attributes[name];
+					if (tracked.source !== next.settings.Source || !attr || attr.kind === 'redacted') {
+						delete values[name];
+					} else if (attr.kind === 'literal') {
+						if (matchesLiteral(prior, attr.value)) { continue; }
+						values[name] = literalInput(attr.value);
+					} else if (prior === null && attr.text.trim() === fieldExpression(next, { kind: 'setting', name: inputKey(name) }, variables, architecture)) {
+						continue;
+					} else {
+						delete values[name];
+					}
+					if (prior === null) {
+						const key = bindingKey({ kind: 'setting', name: inputKey(name) });
+						const bindings = { ...next.fieldBindings }, refs = { ...next.resourceRefs };
+						delete bindings[key];
+						delete refs[key];
+						next.fieldBindings = Object.keys(bindings).length ? bindings : undefined;
+						next.resourceRefs = Object.keys(refs).length ? refs : undefined;
+					}
+					touched = true;
+				}
+				next.localModuleEdits = Object.keys(values).length ? { source: tracked.source, values } : undefined;
 			}
 			const item = moduleFor(next);
 			if (item) {
