@@ -1,5 +1,16 @@
 # CloudForge Code OSS handoff
 
+## Stop canvas clicks from zooming the viewport (keep focus for side-panel / Explorer navigation only), 1 January 2027
+
+Antigravity, branch `fXrazor/stop-canvas-click-zoom` (worktree `E:\Orca\CloudForge-Code\wrasse`, on `2e9e07df5a6`; Draft PR, not merged, no installer built).
+
+- **Root cause:** Commit `966788b967e` added `setPendingFocusId(id)` directly inside `openResource(id)` (`studio/src/App.tsx`). Because `DesignCanvas` calls `onOpen={openResource}` on every direct resource/container click (`pick(id, extend, true)`), clicking any visible icon on the canvas fired `flow.fitView({ nodes: [{ id }], padding: 0.45, maxZoom: 1.15 })` and zoomed/jumped the camera.
+- **Fix (`studio/src/App.tsx`, `studio/src/DesignCanvas.tsx`, `studio/src/canvasStaysPut.test.ts`):**
+  - Removed `setPendingFocusId(id)` from `openResource(id)` so direct clicks on the canvas only select the resource and open its form without moving or zooming the viewport, and cleared `autoFit.current` in `onNodeClick` so an immediate post-load click never triggers a delayed resize-refit.
+  - Added `revealResource(id)` (`openResource(id); setPendingFocusId(id);`) and wired it to explicit side-panel navigation (`ArchitectureOverview` `onSelect`, `ResourceFields` `onRevealResource`, `VariablePanel` `onNavigate`), preserving zoom-to-resource for the VS Code Explorer / Agents `selectNode`, Issues/Deploy reveal, and the inspector's **Focus selected resource** button.
+  - Added a regression test in `canvasStaysPut.test.ts`.
+- **Checks:** Studio `corepack pnpm run check` (`tsc --noEmit`, 0 errors), `node --test src/canvasStaysPut.test.ts`, full Studio `corepack pnpm test`, and `node build.ts --stage-media`. Not run: packaged Windows installer.
+
 ## Windows x64 installer built from merged 31 December 2026 baseline (`9a18182`)
 
 Antigravity, built from clean staging worktrees under `E:\CFStage` after merging `cloudforge-code` PR #206, PR #214, and PR #215, `cloudforge-backend` PR #93 and PR #94, `cloudforge-agent` PR #48, and `cloudforge-orca` PR #15 and PR #16.

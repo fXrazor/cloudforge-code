@@ -1211,6 +1211,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 					requestAnimationFrame(() => onSelectionChange(expandGroups(architecture, [...(flow?.getNodes() ?? []).filter(node => node.selected && !isCanvasContainer(node)).map(node => node.id), ...containers])));
 				}}
 				onNodeClick={(event, node) => {
+					autoFit.current = { at: 0 };
 					if (!creatingConnection) {
 						setSelectedConnectionId('');
 						const extend = additiveSelection || event.ctrlKey || event.metaKey || event.shiftKey;
