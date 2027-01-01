@@ -76,6 +76,7 @@ export interface Draft {
 export type Screen =
 	/** `source` is what the form for new questions starts with. */
 	| { readonly at: 'home'; readonly source?: QuizSource }
+	| { readonly at: 'cert'; readonly certificationId: string }
 	| { readonly at: 'profile' }
 	| { readonly at: 'paste'; readonly bankId?: string }
 	| { readonly at: 'start'; readonly bankId: string; readonly mode: StudyMode; readonly pick: StudyPick; readonly domain?: string }
@@ -132,6 +133,7 @@ export interface StudyState {
 	readonly searchQuery?: string;
 	readonly searchFilter?: LearningSearchFilter;
 	readonly searchResults?: readonly StudySearchHit[];
+	readonly certProvider?: string;
 	readonly scenarios?: readonly SavedScenarioSummary[];
 	readonly activeScenario?: ScenarioPackage;
 	readonly scenarioState?: 'before' | 'after';
@@ -183,6 +185,7 @@ export class StudyFlow {
 	private searchQuery = '';
 	private searchFilter: LearningSearchFilter = 'all';
 	private searchResults: readonly StudySearchHit[] = [];
+	private certProvider = 'all';
 	private scenarios: readonly SavedScenarioSummary[] = [];
 	private activeScenario: ScenarioPackage | undefined;
 	private scenarioState: 'before' | 'after' = 'before';
@@ -201,8 +204,10 @@ export class StudyFlow {
 	get state(): StudyState {
 		const item = this.item;
 		const hints = item?.question ? this.hintsOf(item) : [];
+		const visibleBanks = this.banks.filter(bank => !byCloudForge(bank));
+		const visibleSessions = this.sessions.filter(session => !session.title.startsWith('CloudForge questions:') || visibleBanks.length > 0);
 		return {
-			screen: this.screen, busy: this.busy, problem: this.problem, done: this.done, banks: this.banks.filter(bank => !byCloudForge(bank)), oldBanks: this.banks.filter(byCloudForge).length, sessions: this.sessions, progress: this.progress,
+			screen: this.screen, busy: this.busy, problem: this.problem, done: this.done, banks: visibleBanks, oldBanks: this.banks.filter(byCloudForge).length, sessions: visibleSessions, progress: this.progress,
 			certifications: this.certifications, profile: this.profile, model: this.host.model(), labs: this.host.labs(),
 			architecture: this.host.architecture()?.addresses.length ? this.host.architecture()?.name : undefined,
 			draftAnswer: this.drafts.get(this.draftKey)?.answer ?? item?.answer ?? undefined,
@@ -213,12 +218,24 @@ export class StudyFlow {
 			searchQuery: this.searchQuery,
 			searchFilter: this.searchFilter,
 			searchResults: this.searchResults,
+			certProvider: this.certProvider,
 			scenarios: this.scenarios,
 			activeScenario: this.activeScenario,
 			scenarioState: this.scenarioState,
 			scenarioRevealed: this.scenarioRevealed || !!item?.shown
 		};
 	}
+
+	/** Active certification track (currently opened cert screen, open session cert, or profile cert). */
+	get activeCertification(): Certification | undefined {
+		const id = this.screen.at === 'cert'
+			? this.screen.certificationId
+			: this.session?.certification ?? this.profile.certification;
+		return id ? this.certifications.find(c => c.id === id) : undefined;
+	}
+
+	/** Active question when in a study session. */
+	get activeItem(): StudyItem | undefined { return this.item; }
 
 	private get profile(): StudyProfile { return parseProfile(this.host.profile(), this.certifications.length ? this.certifications : undefined); }
 	private get session(): StudySession | undefined { return this.screen.at === 'session' ? this.screen.session : undefined; }
@@ -869,6 +886,19 @@ export class StudyFlow {
 		if (screen.at === 'review' && await this.inReview(screen.draft, action, id, fields)) { return; }
 		switch (action) {
 			case 'studyHome': this.done = undefined; this.activeScenario = undefined; return this.run(undefined, () => this.home());
+			case 'learningProvider':
+				if (id) { this.certProvider = id; }
+				break;
+			case 'learningCert':
+				if (id && this.certifications.some(c => c.id === id)) { this.done = undefined; this.go({ at: 'cert', certificationId: id }); }
+				break;
+			case 'learningSetCert':
+				if (id && this.certifications.some(c => c.id === id)) {
+					this.host.saveProfile({ ...this.profile, certification: id });
+					const cert = this.certifications.find(c => c.id === id);
+					this.done = cert ? `Active study track set to ${cert.code} (${cert.name}).` : 'Study track updated.';
+				}
+				break;
 			case 'studyProfile': this.go({ at: 'profile' }); break;
 			case 'studySaveProfile': this.host.saveProfile(parseProfile(fields, this.certifications)); this.go({ at: 'home' }); this.done = 'Saved. The tutor knows this from now on.'; break;
 			case 'studyImport': {
