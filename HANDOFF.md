@@ -1,5 +1,15 @@
 # CloudForge Code OSS handoff
 
+## Phase 3 · Pinned service and real module inspection verified
+
+Codex owns integration on codex/live-modules-m1. Desktop E:/CF-live-L1-f102cbc #207 from 2c97e9a02cb through 2591ea27099 (extensions/cloudforge/studio/scripts/module-service-verify.mjs) and 5a494b94e8c (docs/cloudforge/phase-6-module-picker.md). Backend E:/CF-M1-service #92 at c623339b806fdd9fbc289a33f5b5111db41af508 before this handoff-only update. No product or protocol change.
+
+- [x] Supersedes the development-service and simulated-inspection limits below. Built the pinned service binary offline with the locked dependencies, one low-priority CPU, one job, no debug symbols or incremental build. Protocol 1, Windows x64 debug executable SHA-256 06FD0BC6C8B3AD5622B4D6E44E6113842E853908BCA1FF3885D205326E7687BA. Startup rejected the older development binary with SERVICE_COMMIT_MISMATCH.
+- [x] From the desktop extensions/cloudforge directory with Node 24.23.0 run `node --max-old-space-size=256 studio/scripts/module-service-verify.mjs E:/CFStage/service-c623339/debug/cloudforge-service.exe c623339b806fdd9fbc289a33f5b5111db41af508`. The script creates and removes its own temporary project. Real readModule responses go through parseModuleInspection and Studio history. Checked shared location approval, a derived expression, sensitive field protection, output, NIC ip_configuration.subnet_id and stale inspection rejection.
+- [x] Real guarded batches on compute.tf and network.tf, four workspace reads, three Undo steps and three Redo steps. First Undo restores only the subnet. Byte comparisons preserve mixed line endings, comments and child source. An intervening file edit rejects both writes. Passed 125 live/history and 111 module/form/expression/plan/guide tests sequentially, plus syntax and diff checks. No desktop, installer, discovery, deployment or merge.
+- [ ] Next, use this replay as the regression gate for Phase 4 shared form work. Headless coverage retains history in the same session. Visual comparison of both editor sizes, keyboard access and latency remain separate checks. No proof of history across an app restart.
+- [ ] Phase 6 Q3 direction from Dale. Audit and reuse before retiring old UI. Shared larger provider picker with a compact icon tile, type filters and sortable results. Review the existing Workbench tab as a second host for the same view. Preserve personal imports, legacy pins and normal resource results. See the desktop picker review. Publication still requires qualification.
+
 ## Phase 3 · Disk saves, reopen and Undo
 
 Codex owns codex/live-modules-m1. Desktop E:/CF-live-L1-f102cbc #207 from addf412030f through f28f38ec8b8. Backend E:/CF-M1-service #92 from 676eb5b, handoff only. Keep the drafts stacked.
