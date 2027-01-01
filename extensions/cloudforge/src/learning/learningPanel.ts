@@ -388,8 +388,10 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 		onDidChangeRecord: store.onDidChange
 	});
 
-	let panel: WebviewPanel | undefined;
-	let activeTab: LearningStudioTab = 'proposals';
+	let agentPanel: WebviewPanel | undefined;
+	let agentTab: LearningStudioTab = 'parts';
+	let guidePanel: WebviewPanel | undefined;
+	let guideTab: LearningStudioTab = 'proposals';
 	let skillCategoryFilter: SkillCategory | 'all' = 'all';
 	let statusMessage: string | undefined;
 	let cachedAiProviders: readonly AiProviderView[] = [];
@@ -441,17 +443,17 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 		renderPanel();
 	}
 
-	function renderPanel(): void {
-		if (!panel) {
+	function renderOne(target: WebviewPanel | undefined, tab: LearningStudioTab): void {
+		if (!target) {
 			return;
 		}
 		const graph = host.getGraph();
 		const nonce = randomBytes(16).toString('hex');
-		panel.title = AGENT_TABS.has(activeTab) ? l10n.t('Agent settings') : l10n.t('CloudForge Learning Studio');
-		panel.webview.html = buildLearningStudioHtml({
+		target.title = AGENT_TABS.has(tab) ? l10n.t('Agent settings') : l10n.t('Architecture Guide');
+		target.webview.html = buildLearningStudioHtml({
 			architectureName: host.architectureName(),
 			sourceRevision: graph?.sourceRevision,
-			activeTab,
+			activeTab: tab,
 			skillCategoryFilter,
 			record: store.record,
 			skills: store.skills,
@@ -466,6 +468,11 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 			lmProviderEnabled: aiManager.lmProviderEnabled,
 			statusMessage
 		}, nonce);
+	}
+
+	function renderPanel(): void {
+		renderOne(agentPanel, agentTab);
+		renderOne(guidePanel, guideTab);
 	}
 
 	async function copyExternalMcpConfig(preferredClient?: 'codex' | 'claude-code'): Promise<void> {
@@ -689,7 +696,7 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 			void window.showErrorMessage(msg);
 			return;
 		}
-		activeTab = 'proposals';
+		guideTab = 'proposals';
 		statusMessage = l10n.t('Created reviewable proposal for "{0}" ({1} files). Review and apply when ready.', blueprint.title, blueprint.files.length);
 		await store.refresh();
 		renderPanel();
@@ -837,35 +844,21 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 		await window.showTextDocument(doc, { preview: false, viewColumn: ViewColumn.Beside });
 	}
 
-	function openLearningStudio(tab?: LearningStudioTab, category?: SkillCategory | 'all'): void {
-		if (tab) {
-			activeTab = tab;
-		}
-		if (category) {
-			skillCategoryFilter = category;
-		}
-		if (panel) {
-			panel.reveal(ViewColumn.Beside);
-			void store.refresh().then(() => renderPanel());
-			return;
-		}
-		panel = window.createWebviewPanel(
-			'cloudforge.learningStudio',
-			l10n.t('CloudForge Learning Studio'),
-			ViewColumn.Beside,
-			{ enableScripts: true, retainContextWhenHidden: false }
-		);
-		panel.onDidDispose(() => { panel = undefined; });
-		panel.webview.onDidReceiveMessage(raw => {
+	function wirePanelMessages(target: WebviewPanel, isAgents: boolean): void {
+		target.webview.onDidReceiveMessage(raw => {
 			const msg = parseLearningStudioMessage(raw);
 			if (!msg) {
 				return;
 			}
 			switch (msg.type) {
 				case 'switchTab':
-					activeTab = msg.tab;
+					if (AGENT_TABS.has(msg.tab) !== isAgents) {
+						openLearningStudio(msg.tab);
+						return;
+					}
+					if (isAgents) { agentTab = msg.tab; } else { guideTab = msg.tab; }
 					statusMessage = undefined;
-					renderPanel();
+					renderOne(target, msg.tab);
 					break;
 				case 'filterSkills':
 					skillCategoryFilter = msg.category;
@@ -988,8 +981,52 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 					break;
 			}
 		});
-		renderPanel();
-		void Promise.all([store.refresh(), refreshAiViewsAndRender()]);
+	}
+
+	function openLearningStudio(tab?: LearningStudioTab, category?: SkillCategory | 'all'): void {
+		if (category) {
+			skillCategoryFilter = category;
+		}
+		const forAgents = tab !== undefined && AGENT_TABS.has(tab);
+		if (forAgents) {
+			agentTab = tab;
+			if (agentPanel) {
+				agentPanel.reveal(ViewColumn.Beside);
+				renderOne(agentPanel, agentTab);
+				void Promise.all([store.refresh(), refreshAiViewsAndRender()]);
+				return;
+			}
+			agentPanel = window.createWebviewPanel(
+				'cloudforge.agentSettings',
+				l10n.t('Agent settings'),
+				ViewColumn.Beside,
+				{ enableScripts: true, retainContextWhenHidden: false }
+			);
+			agentPanel.onDidDispose(() => { agentPanel = undefined; });
+			wirePanelMessages(agentPanel, true);
+			renderOne(agentPanel, agentTab);
+			void Promise.all([store.refresh(), refreshAiViewsAndRender()]);
+			return;
+		}
+		if (tab) {
+			guideTab = tab;
+		}
+		if (guidePanel) {
+			guidePanel.reveal(ViewColumn.Beside);
+			renderOne(guidePanel, guideTab);
+			void store.refresh().then(() => renderOne(guidePanel, guideTab));
+			return;
+		}
+		guidePanel = window.createWebviewPanel(
+			'cloudforge.learningStudio',
+			l10n.t('Architecture Guide'),
+			ViewColumn.Beside,
+			{ enableScripts: true, retainContextWhenHidden: false }
+		);
+		guidePanel.onDidDispose(() => { guidePanel = undefined; });
+		wirePanelMessages(guidePanel, false);
+		renderOne(guidePanel, guideTab);
+		void store.refresh().then(() => renderOne(guidePanel, guideTab));
 	}
 
 	const chatDisposable = registerCloudForgeChatParticipant({
@@ -1009,10 +1046,10 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 		commands.registerCommand('cloudforge.agent.explain', () => commands.executeCommand('cloudforge.aiStudio.teach')),
 		diffProvider,
 		aiManager,
-		aiConnections.onDidChange(() => { if (activeTab === 'models' || activeTab === 'parts') { renderPanel(); } }),
+		aiConnections.onDidChange(() => { if (agentPanel && (agentTab === 'models' || agentTab === 'parts')) { renderOne(agentPanel, agentTab); } }),
 		workspace.onDidChangeConfiguration(event => {
-			if (activeTab === 'preferences' && (event.affectsConfiguration('cloudforge.aiStudio') || event.affectsConfiguration('cloudforge.ai'))) {
-				renderPanel();
+			if (agentPanel && agentTab === 'preferences' && (event.affectsConfiguration('cloudforge.aiStudio') || event.affectsConfiguration('cloudforge.ai'))) {
+				renderOne(agentPanel, agentTab);
 			}
 		}),
 		aiManager.onDidChangeState(() => { void refreshAiViewsAndRender(); }),

@@ -80,4 +80,11 @@ test('agent parts: the page shows usual sizes before the first chat and lists a 
 	const view = buildLearningStudioHtml({ activeTab: 'parts', skillCategoryFilter: 'all', skills: [], blueprints: [], grants: [], vscodeAgentEnabled: true, aiConnections: { engine: { state: 'ready' }, accounts: [], subscriptions: true, parts: first } }, 'n');
 	assert.match(view, /<h1 class="rail-title">Agent settings/);
 	assert.match(view, /Fast mode<\/button>/);
+	// Agent settings stays pure: no old Learning/Architecture checklist links mixed into its sidebar.
+	const agentRail = view.match(/<nav class="rail"[\s\S]*?<\/nav>/)?.[0] ?? '';
+	assert.doesNotMatch(agentRail, /Task and notes|Suggested changes|Starter designs|Learning Studio/);
+	const guide = buildLearningStudioHtml({ activeTab: 'task', skillCategoryFilter: 'all', skills: [], blueprints: [], grants: [], vscodeAgentEnabled: true }, 'n');
+	assert.match(guide, /<h1 class="rail-title">Architecture Guide/);
+	const guideRail = guide.match(/<nav class="rail"[\s\S]*?<\/nav>/)?.[0] ?? '';
+	assert.doesNotMatch(guideRail, /Providers &amp; sign-ins|Skills and tokens|Connect other agents|Learning Studio/);
 });
